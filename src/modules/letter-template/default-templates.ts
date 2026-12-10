@@ -1140,7 +1140,7 @@ export const FULL_HTML_U0000 = `<div style="font-family: Arial, sans-serif; font
     <tr>
       <td style="vertical-align: top; padding: 2px 0;">Hal</td>
       <td style="vertical-align: top; padding: 2px 0;">:</td>
-      <td style="font-weight: bold; padding: 2px 0;">Undangan Silaturahim dan Wawancara Calon DPS</td>
+      <td style="font-weight: bold; padding: 2px 0;">{{perihal}}</td>
     </tr>
   </table>
 
@@ -1149,8 +1149,7 @@ export const FULL_HTML_U0000 = `<div style="font-family: Arial, sans-serif; font
     <!-- KEPADA YTH -->
     <div style="margin-bottom: 12px; font-size: 10.5pt; line-height: 1.25;">
       <div>Kepada Yth.</div>
-      <div style="font-weight: bold;">Direktur Utama {{nama_pt}}</div>
-      <div style="font-weight: bold;">Sdr. {{nama_dirut}}</div>
+      <div style="white-space: pre-line; font-weight: bold; margin-bottom: 2px;">{{tujuanSurat}}</div>
       <div>di -</div>
       <div style="margin-left: 20px; font-weight: bold;">{{kota_tujuan}}</div>
     </div>
@@ -1165,7 +1164,7 @@ export const FULL_HTML_U0000 = `<div style="font-family: Arial, sans-serif; font
 
     <!-- PARAGRAF ISI -->
     <p style="text-align: justify; margin-top: 0; margin-bottom: 8px; text-indent: 30px; line-height: 1.25;">
-      Menunjuk surat Saudara No. <strong>{{no_surat_permohonan}}</strong> tertanggal <strong>{{tgl_surat_permohonan}}</strong> perihal <strong>{{perihal_surat_permohonan}}</strong>; dan berdasarkan keputusan Rapat Bidang Layanan, Literasi, Relasi Industri, dan Regulasi Dewan Syariah Nasional-Majelis Ulama Indonesia (DSN-MUI) tanggal <strong>{{tgl_rapat_dsn}}</strong>, DSN-MUI mengundang calon Dewan Pengawas Syariah (DPS) yang Saudara ajukan yaitu <strong>Sdr. {{nama_calon_dps}}</strong> untuk silaturahim dan wawancara melalui <em>video conference</em>, yang insyaAllah akan diadakan pada:
+      Menunjuk surat Saudara No. {{no_surat_permohonan}} tertanggal {{tgl_surat_permohonan}} perihal {{perihal_surat_permohonan}}; dan berdasarkan keputusan Rapat Bidang Layanan, Literasi, Relasi Industri, dan Regulasi Dewan Syariah Nasional-Majelis Ulama Indonesia (DSN-MUI) tanggal {{tgl_rapat_dsn}}, DSN-MUI mengundang calon Dewan Pengawas Syariah (DPS) yang Saudara ajukan yaitu Sdr. {{nama_calon_dps}} untuk silaturahim dan wawancara melalui <em>video conference</em>, yang insyaAllah akan diadakan pada:
     </p>
 
     <!-- JADWAL WAWANCARA TABLE -->
@@ -1241,9 +1240,9 @@ export const FULL_VARS_U0000 = [
   { key: 'nomor_surat', label: 'Nomor Surat Resmi', type: 'text', required: true, placeholder: 'U-0000/DSN-MUI/VII/2026' },
   { key: 'tanggal_masehi', label: 'Tanggal Masehi', type: 'text', required: true, placeholder: '30 Juni 2026 M' },
   { key: 'tanggal_hijriah', label: 'Tanggal Hijriah', type: 'text', required: true, placeholder: '15 Muharram 1448 H' },
+  { key: 'perihal', label: 'Perihal / Hal', type: 'text', required: true, placeholder: 'Undangan Silaturahim dan Wawancara Calon DPS' },
   { key: 'lampiran', label: 'Lampiran', type: 'text', required: false, placeholder: '-----' },
-  { key: 'nama_pt', label: 'Nama PT / Lembaga Tujuan', type: 'text', required: true, placeholder: 'PT ...' },
-  { key: 'nama_dirut', label: 'Nama Direktur Utama', type: 'text', required: true, placeholder: 'Nama Dirut PT' },
+  { key: 'tujuanSurat', label: 'Tujuan Surat (Kepada Yth.)', type: 'textarea', required: true, placeholder: 'Direktur Utama PT ...\nSdr. ...' },
   { key: 'kota_tujuan', label: 'Tempat / Kota Penerima', type: 'text', required: true, placeholder: 'TEMPAT', defaultValue: 'TEMPAT' },
   { key: 'no_surat_permohonan', label: 'No. Surat Permohonan PT', type: 'text', required: true, placeholder: 'No. ...' },
   { key: 'tgl_surat_permohonan', label: 'Tanggal Surat Permohonan', type: 'text', required: true, placeholder: '10 Juni 2026' },

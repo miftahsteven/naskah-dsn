@@ -65,15 +65,14 @@ async function main() {
     <tr>
       <td style="vertical-align: top; font-weight: bold;">Hal</td>
       <td style="vertical-align: top; font-weight: bold;">:</td>
-      <td style="font-weight: bold;">Undangan Silaturahim dan Wawancara Calon DPS</td>
+      <td style="font-weight: bold;">{{perihal}}</td>
     </tr>
   </table>
 
   <!-- KEPADA YTH -->
   <div style="margin-bottom: 20px; font-size: 10.5pt; line-height: 1.4;">
     <strong>Kepada Yth.:</strong><br />
-    <strong>Direktur Utama {{nama_pt}}</strong><br />
-    <strong>Sdr. {{nama_dirut}}</strong><br />
+    <div style="white-space: pre-line; font-weight: bold; margin-bottom: 2px;">{{tujuanSurat}}</div>
     di -<br />
     &nbsp;&nbsp;&nbsp;&nbsp;<strong>{{kota_tujuan}}</strong>
   </div>
@@ -88,7 +87,7 @@ async function main() {
 
   <!-- PARAGRAF ISI -->
   <p style="text-align: justify; margin-bottom: 12px; text-indent: 30px;">
-    Menunjuk surat Saudara No. <strong>{{no_surat_permohonan}}</strong> tertanggal <strong>{{tgl_surat_permohonan}}</strong> perihal <strong>{{perihal_surat_permohonan}}</strong>; dan berdasarkan keputusan Rapat Bidang Layanan, Literasi, Relasi Industri, dan Regulasi Dewan Syariah Nasional-Majelis Ulama Indonesia (DSN-MUI) tanggal <strong>{{tgl_rapat_dsn}}</strong>, DSN-MUI mengundang calon Dewan Pengawas Syariah (DPS) yang Saudara ajukan yaitu <strong>Sdr. {{nama_calon_dps}}</strong> untuk silaturahim dan wawancara melalui <em>video conference</em>, yang insyaAllah akan diadakan pada:
+    Menunjuk surat Saudara No. {{no_surat_permohonan}} tertanggal {{tgl_surat_permohonan}} perihal {{perihal_surat_permohonan}}; dan berdasarkan keputusan Rapat Bidang Layanan, Literasi, Relasi Industri, dan Regulasi Dewan Syariah Nasional-Majelis Ulama Indonesia (DSN-MUI) tanggal {{tgl_rapat_dsn}}, DSN-MUI mengundang calon Dewan Pengawas Syariah (DPS) yang Saudara ajukan yaitu Sdr. {{nama_calon_dps}} untuk silaturahim dan wawancara melalui <em>video conference</em>, yang insyaAllah akan diadakan pada:
   </p>
 
   <!-- JADWAL WAWANCARA TABLE -->
@@ -151,9 +150,9 @@ async function main() {
       { key: 'nomor_surat', label: 'Nomor Surat Resmi', type: 'text', required: true, placeholder: 'U-0000/DSN-MUI/VII/2026' },
       { key: 'tanggal_masehi', label: 'Tanggal Masehi', type: 'text', required: true, placeholder: '30 Juni 2026 M' },
       { key: 'tanggal_hijriah', label: 'Tanggal Hijriah', type: 'text', required: true, placeholder: '15 Muharram 1448 H' },
+      { key: 'perihal', label: 'Perihal / Hal', type: 'text', required: true, placeholder: 'Undangan Silaturahim dan Wawancara Calon DPS' },
       { key: 'lampiran', label: 'Lampiran', type: 'text', required: false, placeholder: '-----' },
-      { key: 'nama_pt', label: 'Nama PT / Lembaga Tujuan', type: 'text', required: true, placeholder: 'PT ...' },
-      { key: 'nama_dirut', label: 'Nama Direktur Utama', type: 'text', required: true, placeholder: 'Nama Dirut PT' },
+      { key: 'tujuanSurat', label: 'Tujuan Surat (Kepada Yth.)', type: 'textarea', required: true, placeholder: 'Direktur Utama PT ...\nSdr. ...' },
       { key: 'kota_tujuan', label: 'Kota Tujuan', type: 'text', required: true, placeholder: 'JAKARTA' },
       { key: 'no_surat_permohonan', label: 'No. Surat Permohonan PT', type: 'text', required: true, placeholder: 'No. ...' },
       { key: 'tgl_surat_permohonan', label: 'Tanggal Surat Permohonan', type: 'text', required: true, placeholder: '10 Juni 2026' },
