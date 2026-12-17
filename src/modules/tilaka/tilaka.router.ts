@@ -869,6 +869,47 @@ async function pullSignStatusFromTilaka(signReq: {
   return { signStatus, presignedUrl, signedPdfUrl: signReq.signedPdfUrl, finalized: false };
 }
 
+/**
+ * Penyelesai otomatis: callback hash-sign tidak selalu sampai, dan aplikasi hanya mengecek
+ * beberapa detik setelah otentikasi. Fungsi ini dipanggil berkala oleh server untuk menarik
+ * status permintaan yang belum selesai (PENDING/PROCESS/IDLE) dan yang sudah DONE tetapi
+ * PDF-nya belum berhasil diunduh, lalu memfinalisasi workflow Amanah bila Tilaka sudah DONE.
+ * Tetap berjalan walau addon dinonaktifkan agar proses yang sudah dimulai bisa selesai.
+ */
+let tilakaSignSyncRunning = false;
+export async function syncPendingTilakaSignRequests(): Promise<void> {
+  if (tilakaSignSyncRunning) return;
+  tilakaSignSyncRunning = true;
+  try {
+    const since = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    const pending = await prisma.tilakaSignRequest.findMany({
+      where: {
+        createdAt: { gte: since },
+        OR: [
+          { status: { in: ['PENDING', 'PROCESS', 'IDLE'] } },
+          { status: 'DONE', signedPdfUrl: null },
+        ],
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 20,
+    });
+    for (const signReq of pending) {
+      try {
+        const result = await pullSignStatusFromTilaka(signReq);
+        if (result.signStatus !== signReq.status || result.finalized) {
+          console.log(`[Tilaka] Sync tanda tangan ${signReq.requestId}: ${signReq.status} -> ${result.signStatus}`);
+        }
+      } catch (err: any) {
+        console.warn(`[Tilaka] Sync tanda tangan ${signReq.requestId} gagal:`, err?.message || err);
+      }
+    }
+  } catch (err) {
+    console.warn('[Tilaka] Sync tanda tangan berkala gagal:', err);
+  } finally {
+    tilakaSignSyncRunning = false;
+  }
+}
+
 router.get('/sign/status/:requestId', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const requestId = String(req.params.requestId);

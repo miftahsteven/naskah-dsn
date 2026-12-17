@@ -27,7 +27,7 @@ import meetingRouter from './modules/meeting/meeting.router.js';
 import notulaRouter from './modules/notula/notula.router.js';
 import letterTemplateRouter from './modules/letter-template/letter-template.router.js';
 import publicRouter from './modules/public-portal/public.router.js';
-import tilakaRouter from './modules/tilaka/tilaka.router.js';
+import tilakaRouter, { syncPendingTilakaSignRequests } from './modules/tilaka/tilaka.router.js';
 
 
 const app = express();
@@ -284,4 +284,13 @@ app.listen(PORT, () => {
   console.log(`🚀 Amanah API running on http://localhost:${PORT}`);
   console.log(`🔒 CORS allowed origins: ${allowedOrigins.join(', ')}`);
   console.log(`✅ Environment: ${process.env.NODE_ENV}`);
+
+  // Tilaka: selesaikan tanda tangan yang sudah DONE di Tilaka tetapi belum tercatat di Amanah
+  // (callback tidak sampai / aplikasi ditutup sebelum status keluar). Cek tiap 60 detik.
+  // Matikan dengan TILAKA_SIGN_SYNC=false (mis. backend lokal yang memakai DB production,
+  // agar PDF bertanda tangan tidak tersimpan di mesin lokal).
+  if (process.env.TILAKA_SIGN_SYNC !== 'false') {
+    setTimeout(() => void syncPendingTilakaSignRequests(), 10_000);
+    setInterval(() => void syncPendingTilakaSignRequests(), 60_000);
+  }
 });
