@@ -4,7 +4,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { prisma } from '../../lib/prisma.js';
-import { authenticate } from '../../middleware/auth.js';
+import { authenticate, authorize } from '../../middleware/auth.js';
+import { getTilakaConfig, requireTilakaEnabled, saveTilakaConfig } from './tilaka-config.js';
 import type { AuthRequest } from '../../middleware/auth.js';
 import { AuthService } from '../auth/auth.service.js';
 import { PushService } from '../../lib/push.js';
@@ -222,6 +223,32 @@ router.get('/webview-done', (req: Request, res: Response) => {
 </html>`);
 });
 
+// ── ADDON TILAKA: AKTIF / NONAKTIF (diatur admin dari web) ──────────────────
+router.get('/config', authenticate, (_req: AuthRequest, res: Response) => {
+  res.json({ status: 'success', data: getTilakaConfig() });
+});
+
+router.put(
+  '/config',
+  authenticate,
+  authorize(['SUPER_ADMIN', 'ORG_ADMIN']),
+  (req: AuthRequest, res: Response) => {
+    const { enabled } = req.body || {};
+    if (typeof enabled !== 'boolean') {
+      return res.status(400).json({ status: 'error', message: 'Field "enabled" (boolean) wajib diisi.' });
+    }
+    const updated = saveTilakaConfig(enabled, req.user?.email || req.user?.fullName || req.user?.id);
+    console.log(`[Tilaka Config] Addon Tilaka ${enabled ? 'DIAKTIFKAN' : 'DINONAKTIFKAN'} oleh ${updated.updatedBy}`);
+    res.json({
+      status: 'success',
+      message: enabled
+        ? 'Tanda tangan elektronik Tilaka diaktifkan. Penandatangan akan memakai sertifikat Tilaka.'
+        : 'Tanda tangan elektronik Tilaka dinonaktifkan. Penandatangan kembali memakai QR Code internal DSN-MUI.',
+      data: updated,
+    });
+  }
+);
+
 // ── CONSENT S&K METADATA ─────────────────────────────────────────────────────
 router.get('/consent', authenticate, (_req: AuthRequest, res: Response) => {
   res.json({
@@ -315,7 +342,8 @@ async function syncUserTilakaStatus(userId: string) {
 
 router.get('/status', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    const shouldSync = req.query.sync !== 'false';
+    // Saat addon nonaktif, jangan memanggil API Tilaka; cukup data tersimpan.
+    const shouldSync = req.query.sync !== 'false' && getTilakaConfig().enabled;
     const user = shouldSync
       ? await syncUserTilakaStatus(req.user!.id)
       : await prisma.user.findUnique({ where: { id: req.user!.id }, select: TILAKA_USER_SELECT });
@@ -324,7 +352,7 @@ router.get('/status', authenticate, async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ status: 'error', message: 'User tidak ditemukan' });
     }
 
-    res.json({ status: 'success', data: user });
+    res.json({ status: 'success', data: { ...user, tilakaEnabled: getTilakaConfig().enabled } });
   } catch (err: any) {
     console.error('[Tilaka] GET /status error:', err);
     res.status(500).json({ status: 'error', message: err.message || 'Gagal memeriksa status Tilaka' });
@@ -332,7 +360,7 @@ router.get('/status', authenticate, async (req: AuthRequest, res: Response) => {
 });
 
 // ── REGISTER / RESUME REGISTRATION WEBVIEW ────────────────────────────────────
-router.post('/register', authenticate, async (req: AuthRequest, res: Response) => {
+router.post('/register', authenticate, requireTilakaEnabled, async (req: AuthRequest, res: Response) => {
   try {
     const { email, name, nik, photoKtpBase64, isApproved, forceNew } = req.body;
     const redirectUrl = req.body.redirectUrl || getDefaultRedirectUrl(req);
@@ -454,7 +482,7 @@ router.post('/register', authenticate, async (req: AuthRequest, res: Response) =
 });
 
 // ── ACTIVATION WEBVIEW URL ───────────────────────────────────────────────────
-router.post('/activation-url', authenticate, async (req: AuthRequest, res: Response) => {
+router.post('/activation-url', authenticate, requireTilakaEnabled, async (req: AuthRequest, res: Response) => {
   try {
     const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
     if (!user?.tilakaRequestId) {
@@ -473,7 +501,7 @@ router.post('/activation-url', authenticate, async (req: AuthRequest, res: Respo
 });
 
 // ── RE-ENROLL ────────────────────────────────────────────────────────────────
-router.post('/reenroll', authenticate, async (req: AuthRequest, res: Response) => {
+router.post('/reenroll', authenticate, requireTilakaEnabled, async (req: AuthRequest, res: Response) => {
   try {
     const { isApproved } = req.body;
     const redirectUrl = req.body.redirectUrl || getDefaultRedirectUrl(req);
@@ -546,7 +574,7 @@ router.post('/reenroll', authenticate, async (req: AuthRequest, res: Response) =
 });
 
 // ── CHANGE MFA & SIGNATURE WEBVIEW URLS ──────────────────────────────────────
-router.post('/mfa-url', authenticate, async (req: AuthRequest, res: Response) => {
+router.post('/mfa-url', authenticate, requireTilakaEnabled, async (req: AuthRequest, res: Response) => {
   try {
     const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
     if (!user?.tilakaName) {
@@ -560,7 +588,7 @@ router.post('/mfa-url', authenticate, async (req: AuthRequest, res: Response) =>
   }
 });
 
-router.post('/signature-setting-url', authenticate, async (req: AuthRequest, res: Response) => {
+router.post('/signature-setting-url', authenticate, requireTilakaEnabled, async (req: AuthRequest, res: Response) => {
   try {
     const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
     if (!user?.tilakaName) {
@@ -575,7 +603,7 @@ router.post('/signature-setting-url', authenticate, async (req: AuthRequest, res
 });
 
 // ── REVOKE CERTIFICATE ───────────────────────────────────────────────────────
-router.post('/revoke', authenticate, async (req: AuthRequest, res: Response) => {
+router.post('/revoke', authenticate, requireTilakaEnabled, async (req: AuthRequest, res: Response) => {
   try {
     const { reason } = req.body;
     if (!reason || !String(reason).trim()) {
@@ -602,7 +630,7 @@ router.post('/revoke', authenticate, async (req: AuthRequest, res: Response) => 
 });
 
 // ── SIGNING FLOW (TILAKA LITE + AMANAH QR CODE) ──────────────────────────────
-router.post('/sign/initiate', authenticate, async (req: AuthRequest, res: Response) => {
+router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: AuthRequest, res: Response) => {
   try {
     const { documentId, stepId, comment, pin, redirectUrl } = req.body;
     if (!documentId || !stepId) {
