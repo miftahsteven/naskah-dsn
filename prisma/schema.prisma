@@ -112,6 +112,14 @@ model User {
   biometrics       UserBiometric[]
   disposisiLogs    DisposisiLog[]
   evidenceFiles    EvidenceFile[]
+  tilakaName         String?
+  tilakaCertStatus   Int       @default(0) // 0=none/expired/revoked, 1=verifying, 2=registered, 3=active, 4=rejected
+  tilakaRequestId    String?
+  tilakaKycStatus    String?
+  tilakaManualStatus String?
+  tilakaReasonCode   String?
+  tilakaCertSerial   String?
+  tilakaCertExpiry   DateTime?
 }
 
 model UserRole {
@@ -686,5 +694,32 @@ model PublicAuditLog {
   userAgent  String?
   metadata   Json?
   createdAt  DateTime @default(now())
+}
+
+model TilakaSignRequest {
+  id             String   @id @default(uuid())
+  requestId      String   @unique
+  documentId     String
+  stepId         String
+  userId         String
+  tilakaName     String
+  tilakaFilename String
+  authUrl        String?
+  status         String   @default("UNAUTHORIZED") // UNAUTHORIZED | PROCESS | DONE | FAILED | DENIED | IDLE
+  presignedUrl   String?
+  signedPdfUrl   String?
+  comment        String?
+  coordinateX    Int?
+  coordinateY    Int?
+  width          Int?
+  height         Int?
+  pageNumber     Int?
+  errorMessage   String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([documentId])
+  @@index([userId])
+  @@index([stepId])
 }
 

@@ -27,6 +27,7 @@ import meetingRouter from './modules/meeting/meeting.router.js';
 import notulaRouter from './modules/notula/notula.router.js';
 import letterTemplateRouter from './modules/letter-template/letter-template.router.js';
 import publicRouter from './modules/public-portal/public.router.js';
+import tilakaRouter from './modules/tilaka/tilaka.router.js';
 
 
 const app = express();
@@ -68,7 +69,15 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
-app.use(express.json({ limit: '200mb' }));
+app.use(express.json({
+  limit: '200mb',
+  // Simpan raw body untuk validasi HMAC x-validation-token callback Tilaka
+  verify: (req: any, _res, buf) => {
+    if (req.originalUrl?.startsWith('/api/tilaka/callback')) {
+      req.rawBody = buf.toString('utf8');
+    }
+  },
+}));
 app.use(express.urlencoded({ extended: true, limit: '200mb' }));
 
 // ── RATE LIMITING ─────────────────────────────────────────────────────────────
@@ -245,6 +254,7 @@ app.use('/api/meetings', meetingRouter);
 app.use('/api/notula', notulaRouter);
 app.use('/api/letter-templates', letterTemplateRouter);
 app.use('/api/public', publicRouter);
+app.use('/api/tilaka', tilakaRouter);
 
 
 // ── 404 HANDLER ───────────────────────────────────────────────────────────────

@@ -2808,7 +2808,7 @@ function escapeRegExp(string: string) {
 
 let isPuppeteerAvailable: boolean | null = null;
 
-async function launchPuppeteerBrowser() {
+export async function launchPuppeteerBrowser() {
   const launchOptions: any = {
     headless: true,
     args: [
@@ -4208,6 +4208,7 @@ router.get('/:id/render', authenticate, async (req: AuthRequest, res: Response) 
 
     const fileExtension = path.extname(filePath).toLowerCase();
     const isHtml = version.mimeType === 'text/html' || fileExtension === '.html' || fileExtension === '.htm';
+    const previewMode = String(req.query.preview) === 'html';
 
     if (!isHtml) {
       return res.status(400).json({ status: 'error', message: 'Document is not an HTML template.' });
@@ -4286,6 +4287,30 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
     const version = document.versions[0];
     if (!version) {
       return res.status(404).json({ status: 'error', message: 'No version found' });
+    }
+
+    const isPreviewHtml = String(req.query.preview) === 'html';
+
+    // Serve Tilaka cryptographically-signed PDF when available (for PDF download/view).
+    // Diambil dari TilakaSignRequest (bukan certificateUrl, yang dipakai sertifikat DPS).
+    const tilakaSigned = isPreviewHtml
+      ? null
+      : await prisma.tilakaSignRequest.findFirst({
+          where: { documentId: document.id, status: 'DONE', signedPdfUrl: { not: null } },
+          orderBy: { updatedAt: 'desc' },
+          select: { signedPdfUrl: true },
+        });
+    if (tilakaSigned?.signedPdfUrl) {
+      const signedPdfPath = await ensureExistingFilePath(tilakaSigned.signedPdfUrl, document.id, req.headers.authorization);
+      if (signedPdfPath && fs.existsSync(signedPdfPath)) {
+        const cleanDocNum = (document.documentNumber || document.title || version.fileName || 'surat_keluar')
+          .replace(/[\/\\?%*:|"<>]/g, '_')
+          .replace(/\.(html?|htm|pdf)$/i, '');
+        const disposition = req.query.download === '1' || req.query.download === 'true' ? 'attachment' : 'inline';
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `${disposition}; filename="${cleanDocNum}.pdf"`);
+        return fs.createReadStream(signedPdfPath).pipe(res);
+      }
     }
 
     const filePath = await ensureExistingFilePath(version.fileUrl, document.id, req.headers.authorization);
