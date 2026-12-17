@@ -379,7 +379,18 @@ router.post('/register', authenticate, async (req: AuthRequest, res: Response) =
       return res.status(400).json({ status: 'error', message: 'Foto KTP (base64) wajib diunggah.' });
     }
 
-    const uuidRes = await generateUuid();
+    // Nama & email yang sama dipakai di generateUUID (wajib untuk channel korporasi)
+    // dan di registerForKycCheck.
+    const regName = String(name || user.fullName || '').trim();
+    const regEmail = String(email || user.email || '').trim();
+    if (!regName || !regEmail) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Nama lengkap dan email wajib diisi untuk registrasi sertifikat Tilaka.',
+      });
+    }
+
+    const uuidRes = await generateUuid({ name: regName, email: regEmail });
     const requestId = uuidRes?.data?.[0];
     if (!uuidRes?.success || !requestId) {
       return res.status(400).json({
@@ -398,8 +409,8 @@ router.post('/register', authenticate, async (req: AuthRequest, res: Response) =
     // Field persis seperti Postman: Register/registerForKycCheck
     const kycRes = await registerForKycCheck({
       registration_id: requestId,
-      email: (email || user.email || '').trim(),
-      name: (name || user.fullName).trim(),
+      email: regEmail,
+      name: regName,
       date_expire: dateExpire,
       nik: String(nik).trim(),
       photo_ktp: photoKtpBase64,

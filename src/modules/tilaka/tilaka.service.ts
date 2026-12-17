@@ -206,14 +206,22 @@ async function authedJsonPost(url: string, payload?: unknown): Promise<any> {
 // ── REGISTER, ACTIVATION, STATUS, REVOKE & RE-ENROLL ─────────────────────────
 // Semua request di bawah mengikuti Postman collection "Sign" dari Tilaka.
 
-/** Postman: Register/generateUUID & Re-enroll/generateUUID re_enroll (POST, tanpa body) */
+/**
+ * Postman: Register/generateUUID (query name & email) & Re-enroll/generateUUID re_enroll.
+ * Channel Amanah bertipe korporasi, jadi registrasi WAJIB mengirim name & email
+ * (PRD-10-002 §2.2; tanpa itu Tilaka membalas "name dan email harus dikirimkan").
+ */
 export async function generateUuid(params?: {
   requestType?: 're_enroll';
   userIdentifier?: string;
+  name?: string;
+  email?: string;
 }): Promise<{ success: boolean; message: string; data: string[] | null }> {
   const qs = new URLSearchParams();
   if (params?.requestType) qs.set('request_type', params.requestType);
   if (params?.userIdentifier) qs.set('user_identifier', params.userIdentifier);
+  if (params?.name) qs.set('name', params.name);
+  if (params?.email) qs.set('email', params.email);
   const query = qs.toString();
   const url = `${TILAKA_CONFIG.baseUrl}/generateUUID${query ? `?${query}` : ''}`;
   return authedJsonPost(url);
