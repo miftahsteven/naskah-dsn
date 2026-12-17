@@ -644,6 +644,12 @@ router.post('/revoke', authenticate, requireTilakaEnabled, async (req: AuthReque
 });
 
 // ── SIGNING FLOW (TILAKA LITE + AMANAH QR CODE) ──────────────────────────────
+function tilakaQrOption(): { qr_option?: 'QRONLY' | 'QRCOMBINE' } {
+  const v = String(process.env.TILAKA_QR_OPTION || 'QRONLY').trim().toUpperCase();
+  if (v === 'NONE') return {};
+  return { qr_option: v === 'QRCOMBINE' ? 'QRCOMBINE' : 'QRONLY' };
+}
+
 router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: AuthRequest, res: Response) => {
   try {
     const { documentId, stepId, comment, pin, redirectUrl } = req.body;
@@ -763,8 +769,10 @@ router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: Au
             {
               user_identifier: user.tilakaName,
               email: signerEmail,
-              // Konfirmasi Tilaka: qr_option di body requestsign; QRONLY = hanya gambar QR Amanah
-              qr_option: 'QRONLY',
+              // Konfirmasi Tilaka: qr_option di body requestsign. Uji sandbox: QRONLY menempelkan QR
+              // Tilaka (signature_image diabaikan). TILAKA_QR_OPTION = QRONLY | QRCOMBINE | NONE
+              // untuk mencoba opsi lain tanpa ubah kode (NONE = field tidak dikirim).
+              ...tilakaQrOption(),
               reason: 'Ditandatangani secara elektronik melalui Sistem Digital Amanah DSN-MUI',
               location: 'Jakarta',
               width: prepared.placement.width,
