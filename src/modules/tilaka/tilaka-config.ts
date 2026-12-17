@@ -66,3 +66,59 @@ export function requireTilakaEnabled(_req: AuthRequest, res: Response, next: Nex
   }
   next();
 }
+
+// ── SAKLAR TILAKA PER SURAT ──────────────────────────────────────────────────
+// Disimpan sebagai `useTilakaSign: true` di metadata surat (<script id="template-metadata">)
+// yang diatur saat membuat/mengubah surat keluar. Surat tanpa metadata (mis. unggahan PDF)
+// dianggap tidak memakai Tilaka.
+
+const METADATA_RE = /<script id="template-metadata" type="application\/json">\s*([\s\S]*?)\s*<\/script>/;
+
+function resolveLocalUpload(fileUrl: string): string | null {
+  if (!fileUrl) return null;
+  const clean = fileUrl.replace(/^\/+/, '');
+  const rel = clean.replace(/^uploads\/+/, '');
+  const uploadDir = process.env.UPLOAD_DIR || 'uploads';
+  const candidates = [
+    path.resolve(process.cwd(), clean),
+    path.resolve(process.cwd(), uploadDir, rel),
+    path.resolve(process.cwd(), 'uploads', rel),
+    path.resolve(process.cwd(), uploadDir, path.basename(fileUrl)),
+  ];
+  return candidates.find((c) => fs.existsSync(c) && fs.statSync(c).isFile()) || null;
+}
+
+/** Apakah surat ini diatur memakai tanda tangan Tilaka (terlepas dari status addon global). */
+export async function documentUsesTilaka(documentId: string): Promise<boolean> {
+  const { prisma } = await import('../../lib/prisma.js');
+  const version = await prisma.documentVersion.findFirst({
+    where: { documentId },
+    orderBy: { versionNum: 'desc' },
+    select: { fileUrl: true },
+  });
+  const filePath = version?.fileUrl ? resolveLocalUpload(version.fileUrl) : null;
+  if (!filePath || !/\.html?$/i.test(filePath)) return false;
+  try {
+    const head = fs.readFileSync(filePath, 'utf8');
+    const m = head.match(METADATA_RE);
+    return m ? JSON.parse(m[1] || '{}')?.useTilakaSign === true : false;
+  } catch {
+    return false;
+  }
+}
+
+/** Langkah penandatangan (bukan pemparaf/approver). Sama dengan aturan di aplikasi mobile. */
+export function isSignerStep(step: { roleId?: string | null }): boolean {
+  return !step.roleId || step.roleId === 'PENANDATANGAN';
+}
+
+/**
+ * Mode tanda tangan untuk sebuah langkah: Tilaka hanya bila addon global aktif, surat
+ * mengaktifkan Tilaka, dan langkahnya adalah penandatangan. Selain itu QR DSN-MUI.
+ */
+export async function resolveSigningMode(documentId: string, step: { roleId?: string | null } | null) {
+  const globalEnabled = isTilakaEnabled();
+  const documentEnabled = await documentUsesTilaka(documentId);
+  const signer = step ? isSignerStep(step) : false;
+  return { globalEnabled, documentEnabled, isSigner: signer, useTilaka: globalEnabled && documentEnabled && signer };
+}

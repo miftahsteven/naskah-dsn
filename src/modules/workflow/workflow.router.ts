@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { resolveSigningMode } from '../tilaka/tilaka-config.js';
 import type { Response } from 'express';
 import { prisma } from '../../lib/prisma.js';
 import { authenticate } from '../../middleware/auth.js';
@@ -314,6 +315,20 @@ router.post('/action', authenticate, async (req: AuthRequest, res: Response) => 
       }
       if (action === 'REVISION' && !req.user!.permissions.includes('DOC_REVISE')) {
         return res.status(403).json({ status: 'error', message: 'Forbidden: Missing DOC_REVISE permission' });
+      }
+    }
+
+    // ── TILAKA: penandatangan surat ber-Tilaka wajib lewat Tilaka E-Sign (aplikasi mobile)
+    // selama addon global aktif. Pemparaf/approver dan surat tanpa Tilaka tetap memakai QR DSN-MUI.
+    if (action === 'APPROVE') {
+      const mode = await resolveSigningMode(step.workflowInstance.documentId, step);
+      if (mode.useTilaka) {
+        return res.status(409).json({
+          status: 'error',
+          code: 'TILAKA_REQUIRED',
+          message:
+            'Surat ini menggunakan Tanda Tangan Elektronik Tilaka. Silakan tandatangani melalui aplikasi mobile Amanah.',
+        });
       }
     }
 

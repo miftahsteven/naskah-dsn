@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { prisma } from '../../lib/prisma.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
-import { getTilakaConfig, requireTilakaEnabled, saveTilakaConfig } from './tilaka-config.js';
+import { getTilakaConfig, requireTilakaEnabled, resolveSigningMode, saveTilakaConfig } from './tilaka-config.js';
 import type { AuthRequest } from '../../middleware/auth.js';
 import { AuthService } from '../auth/auth.service.js';
 import { PushService } from '../../lib/push.js';
@@ -248,6 +248,20 @@ router.put(
     });
   }
 );
+
+// ── MODE TANDA TANGAN UNTUK SEBUAH SURAT (dipakai aplikasi mobile) ─────────────
+router.get('/sign/mode/:documentId', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    const documentId = String(req.params.documentId);
+    const stepId = req.query.stepId ? String(req.query.stepId) : '';
+    const step = stepId
+      ? await prisma.documentWorkflowStep.findUnique({ where: { id: stepId }, select: { roleId: true } })
+      : null;
+    res.json({ status: 'success', data: await resolveSigningMode(documentId, step) });
+  } catch (err: any) {
+    res.status(500).json({ status: 'error', message: err.message || 'Gagal membaca mode tanda tangan' });
+  }
+});
 
 // ── CONSENT S&K METADATA ─────────────────────────────────────────────────────
 router.get('/consent', authenticate, (_req: AuthRequest, res: Response) => {
@@ -663,6 +677,16 @@ router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: Au
       step.status !== 'PENDING'
     ) {
       return res.status(400).json({ status: 'error', message: 'Langkah persetujuan tidak valid atau sudah diproses.' });
+    }
+
+    // Tilaka hanya untuk penandatangan pada surat yang mengaktifkan Tilaka.
+    const mode = await resolveSigningMode(documentId, step);
+    if (!mode.useTilaka) {
+      return res.status(409).json({
+        status: 'error',
+        code: 'TILAKA_NOT_USED',
+        message: 'Surat ini ditandatangani dengan QR Code DSN-MUI (tanpa Tilaka).',
+      });
     }
 
     // Mandatory Tilaka active certificate check (IAT Signing 5.0)
