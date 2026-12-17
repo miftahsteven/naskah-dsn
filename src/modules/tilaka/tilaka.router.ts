@@ -864,6 +864,18 @@ router.post('/sign/execute', authenticate, async (req: AuthRequest, res: Respons
 });
 
 /**
+ * Status checksignstatus menurut PRD signing Tilaka:
+ *   UNAUTHORIZED = request sign berhasil, menunggu MFA; PROCESS = sedang ditandatangani;
+ *   DONE = selesai; FAILED = gagal; DENIED = MFA gagal 5x;
+ *   IDLE (user_info) = error proses: jaringan / REST / proxy / token kedaluwarsa.
+ */
+const TILAKA_SIGN_FAILED_MESSAGES: Record<string, string> = {
+  FAILED: 'Proses tanda tangan di Tilaka gagal. Silakan tandatangani ulang.',
+  DENIED: 'Otentikasi Tilaka gagal 5 kali. Silakan tandatangani ulang untuk membuat permintaan baru.',
+  IDLE: 'Terjadi gangguan saat proses tanda tangan di Tilaka (jaringan atau sesi kedaluwarsa). Silakan tandatangani ulang.',
+};
+
+/**
  * Ambil status tanda tangan langsung dari Tilaka (/api/v1/checksignstatus) dan, bila DONE,
  * finalisasi workflow Amanah. Presigned URL hanya diambil dari respons API ini, tidak dari callback.
  */
@@ -891,11 +903,20 @@ async function pullSignStatusFromTilaka(signReq: {
     };
   }
 
-  if (['FAILED', 'DENIED', 'IDLE'].includes(signStatus)) {
+  // Status akhir gagal (PRD signing Tilaka): penandatangan cukup menandatangani ulang,
+  // yang selalu membuat request_id baru (DENIED tidak bisa diulang dengan request yang sama).
+  if (TILAKA_SIGN_FAILED_MESSAGES[signStatus]) {
     await prisma.tilakaSignRequest.update({
       where: { requestId: signReq.requestId },
-      data: { status: signStatus, errorMessage: statusRes?.message || signStatus },
+      data: { status: signStatus, errorMessage: TILAKA_SIGN_FAILED_MESSAGES[signStatus] },
     });
+    return {
+      signStatus,
+      message: TILAKA_SIGN_FAILED_MESSAGES[signStatus],
+      presignedUrl,
+      signedPdfUrl: signReq.signedPdfUrl,
+      finalized: false,
+    };
   }
 
   return { signStatus, presignedUrl, signedPdfUrl: signReq.signedPdfUrl, finalized: false };
@@ -904,7 +925,7 @@ async function pullSignStatusFromTilaka(signReq: {
 /**
  * Penyelesai otomatis: callback hash-sign tidak selalu sampai, dan aplikasi hanya mengecek
  * beberapa detik setelah otentikasi. Fungsi ini dipanggil berkala oleh server untuk menarik
- * status permintaan yang belum selesai (PENDING/PROCESS/IDLE) dan yang sudah DONE tetapi
+ * status permintaan yang sedang diproses (PROCESS) dan yang sudah DONE tetapi
  * PDF-nya belum berhasil diunduh, lalu memfinalisasi workflow Amanah bila Tilaka sudah DONE.
  * Tetap berjalan walau addon dinonaktifkan agar proses yang sudah dimulai bisa selesai.
  */
@@ -918,7 +939,7 @@ export async function syncPendingTilakaSignRequests(): Promise<void> {
       where: {
         createdAt: { gte: since },
         OR: [
-          { status: { in: ['PENDING', 'PROCESS', 'IDLE'] } },
+          { status: { in: ['PENDING', 'PROCESS'] } },
           { status: 'DONE', signedPdfUrl: null },
         ],
       },
