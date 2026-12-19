@@ -28,6 +28,7 @@ import notulaRouter from './modules/notula/notula.router.js';
 import letterTemplateRouter from './modules/letter-template/letter-template.router.js';
 import publicRouter from './modules/public-portal/public.router.js';
 import tilakaRouter, { syncPendingTilakaSignRequests } from './modules/tilaka/tilaka.router.js';
+import { describeTilakaConfig } from './modules/tilaka/tilaka.service.js';
 
 
 const app = express();
@@ -284,6 +285,11 @@ app.listen(PORT, () => {
   console.log(`🚀 Amanah API running on http://localhost:${PORT}`);
   console.log(`🔒 CORS allowed origins: ${allowedOrigins.join(', ')}`);
   console.log(`✅ Environment: ${process.env.NODE_ENV}`);
+
+  // Konfigurasi Tilaka sepenuhnya dari .env backend (aplikasi mobile tidak menyimpan setelan Tilaka).
+  const tilakaCfg = describeTilakaConfig();
+  console.log(`🖋️  Tilaka: ${tilakaCfg.summary}`);
+  for (const w of tilakaCfg.warnings) console.warn(`⚠️  Tilaka: ${w}`);
 
   // Tilaka: selesaikan tanda tangan yang sudah DONE di Tilaka tetapi belum tercatat di Amanah
   // (callback tidak sampai / aplikasi ditutup sebelum status keluar). Cek tiap 60 detik.

@@ -9,15 +9,34 @@ interface TokenCache {
 
 let cachedToken: TokenCache | null = null;
 
+// Host sandbox hanya dipakai sebagai default di luar production. Di production (TILAKA_ENV=production)
+// setiap URL wajib diisi eksplisit di .env backend agar tanda tangan tidak terkirim ke sandbox.
+const SANDBOX_DEFAULTS = {
+  baseUrl: 'https://sb-api.tilaka.id',
+  liteUrl: 'http://103.30.247.35:8088',
+};
+
+function requiredUrl(envName: 'TILAKA_BASE_URL' | 'TILAKA_LITE_URL', sandboxDefault: string): string {
+  const value = (process.env[envName] || '').trim();
+  if (value) return value.replace(/\/+$/, '');
+  if (TILAKA_CONFIG.isProduction) {
+    throw new Error(`${envName} wajib diisi di .env backend saat TILAKA_ENV=production`);
+  }
+  return sandboxDefault;
+}
+
 export const TILAKA_CONFIG = {
   get env() {
     return process.env.TILAKA_ENV || 'sandbox';
   },
+  get isProduction() {
+    return (process.env.TILAKA_ENV || '').toLowerCase() === 'production';
+  },
   get baseUrl() {
-    return (process.env.TILAKA_BASE_URL || 'https://sb-api.tilaka.id').replace(/\/+$/, '');
+    return requiredUrl('TILAKA_BASE_URL', SANDBOX_DEFAULTS.baseUrl);
   },
   get liteUrl() {
-    return (process.env.TILAKA_LITE_URL || 'http://103.30.247.35:8088').replace(/\/+$/, '');
+    return requiredUrl('TILAKA_LITE_URL', SANDBOX_DEFAULTS.liteUrl);
   },
   get clientId() {
     return process.env.TILAKA_CLIENT_ID || '';
@@ -32,6 +51,37 @@ export const TILAKA_CONFIG = {
     return process.env.TILAKA_MTLS_KEY_PATH || '';
   },
 };
+
+/**
+ * Ringkasan konfigurasi untuk log saat server start (tanpa secret). Mengembalikan peringatan
+ * bila konfigurasi production tidak lengkap atau masih mengarah ke host sandbox.
+ */
+export function describeTilakaConfig(): { summary: string; warnings: string[] } {
+  const warnings: string[] = [];
+  const host = (get: () => string) => {
+    try {
+      return new URL(get()).host;
+    } catch (err: any) {
+      warnings.push(err?.message || String(err));
+      return '(belum diisi)';
+    }
+  };
+  const base = host(() => TILAKA_CONFIG.baseUrl);
+  const lite = host(() => TILAKA_CONFIG.liteUrl);
+  if (!TILAKA_CONFIG.clientId || !TILAKA_CONFIG.clientSecret) {
+    warnings.push('TILAKA_CLIENT_ID / TILAKA_CLIENT_SECRET belum diisi');
+  }
+  if (TILAKA_CONFIG.isProduction) {
+    const sandboxHosts = Object.values(SANDBOX_DEFAULTS).map((u) => new URL(u).host);
+    for (const [name, h] of [['TILAKA_BASE_URL', base], ['TILAKA_LITE_URL', lite]] as const) {
+      if (sandboxHosts.includes(h)) warnings.push(`${name} masih mengarah ke host sandbox (${h})`);
+    }
+  }
+  return {
+    summary: `env=${TILAKA_CONFIG.env}, api=${base}, lite=${lite}, client_id=${TILAKA_CONFIG.clientId ? 'terisi' : 'kosong'}, mTLS=${TILAKA_CONFIG.mtlsCertPath ? 'aktif' : 'tidak'}`,
+    warnings,
+  };
+}
 
 function ensureConfigured() {
   if (!TILAKA_CONFIG.clientId || !TILAKA_CONFIG.clientSecret) {
