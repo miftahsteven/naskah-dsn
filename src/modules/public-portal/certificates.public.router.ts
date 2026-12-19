@@ -8,6 +8,7 @@ import {
   authenticatePublic,
   type PublicAuthRequest,
 } from './middleware.public.js';
+import { contentDisposition } from '../../lib/content-disposition.js';
 
 const router = Router();
 
@@ -145,7 +146,7 @@ router.get('/:id/download', authenticatePublic, async (req: PublicAuthRequest, r
     const localPath = path.join(process.cwd(), cert.fileUrl.startsWith('/') ? cert.fileUrl.slice(1) : cert.fileUrl);
 
     if (fs.existsSync(localPath)) {
-      res.setHeader('Content-Disposition', `attachment; filename="${cert.fileName || 'Sertifikat_Kesesuaian_Syariah_DSN_MUI.pdf'}"`);
+      res.setHeader('Content-Disposition', contentDisposition('attachment', cert.fileName || 'Sertifikat_Kesesuaian_Syariah_DSN_MUI.pdf'));
       return res.sendFile(localPath);
     }
 

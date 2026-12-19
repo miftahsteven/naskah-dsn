@@ -30,6 +30,7 @@ const router = Router();
 import qrcode from 'qrcode';
 import puppeteer from 'puppeteer';
 import { PDFDocument } from 'pdf-lib';
+import { contentDisposition } from '../../lib/content-disposition.js';
 
 export function getApiBaseUrl(req: Request) {
   const rawProtoHeader = req.get('x-forwarded-proto') || req.get('x-forwarded-protocol');
@@ -4241,7 +4242,7 @@ router.get('/:id/render', authenticate, async (req: AuthRequest, res: Response) 
     const htmlContent = await injectSignaturesToHtml(rawHtml, allSignatures, httpUrlBase);
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Content-Disposition', `inline; filename="${version.fileName}"`);
+    res.setHeader('Content-Disposition', contentDisposition('inline', version.fileName));
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.setHeader('Access-Control-Allow-Origin', '*');
     return res.end(htmlContent);
@@ -4314,7 +4315,7 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
           .replace(/\.(html?|htm|pdf)$/i, '');
         const disposition = req.query.download === '1' || req.query.download === 'true' ? 'attachment' : 'inline';
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `${disposition}; filename="${cleanDocNum}.pdf"`);
+        res.setHeader('Content-Disposition', contentDisposition(disposition, `${cleanDocNum}.pdf`));
         return fs.createReadStream(signedPdfPath).pipe(res);
       }
     }
@@ -4364,7 +4365,7 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
 
         if (previewMode) {
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
-          res.setHeader('Content-Disposition', `inline; filename="${version.fileName}"`);
+          res.setHeader('Content-Disposition', contentDisposition('inline', version.fileName));
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           return res.end(htmlContent);
         }
@@ -4403,7 +4404,7 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
           const cachedBuffer = await fs.promises.readFile(cachePdfPath);
           res.setHeader('Content-Type', 'application/pdf');
           res.setHeader('Content-Length', String(cachedBuffer.length));
-          res.setHeader('Content-Disposition', `${disposition}; filename="${pdfFileName}"`);
+          res.setHeader('Content-Disposition', contentDisposition(disposition, pdfFileName));
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           return res.end(cachedBuffer);
         }
@@ -4418,14 +4419,14 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
 
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Length', String(pdfBuffer.length));
-        res.setHeader('Content-Disposition', `${disposition}; filename="${pdfFileName}"`);
+        res.setHeader('Content-Disposition', contentDisposition(disposition, pdfFileName));
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         return res.end(Buffer.from(pdfBuffer));
       } catch (convErr: any) {
         console.error('[HTML->PDF] conversion failed:', convErr);
         // Fallback: If Puppeteer HTML->PDF conversion fails on server, serve HTML directly
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.setHeader('Content-Disposition', `inline; filename="${version.fileName}"`);
+        res.setHeader('Content-Disposition', contentDisposition('inline', version.fileName));
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         const rawHtml = await fs.promises.readFile(filePath, 'utf8');
         const baseDir = path.dirname(filePath);
@@ -4450,7 +4451,7 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
         const pdfFileName = `${cleanDocNum}.pdf`;
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Length', String(mergedBuffer.length));
-        res.setHeader('Content-Disposition', `${disposition}; filename="${pdfFileName}"`);
+        res.setHeader('Content-Disposition', contentDisposition(disposition, pdfFileName));
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         return res.end(mergedBuffer);
       }
@@ -4458,7 +4459,7 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
 
     // Send file with proper headers
     res.setHeader('Content-Type', version.mimeType || 'application/pdf');
-    res.setHeader('Content-Disposition', `${disposition}; filename="${version.fileName}"`);
+    res.setHeader('Content-Disposition', contentDisposition(disposition, version.fileName));
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     
     const fileStream = fs.createReadStream(filePath);
@@ -4524,7 +4525,7 @@ router.get('/:id/versions/:versionId/download', authenticate, checkPermission('D
 
         if (previewMode) {
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
-          res.setHeader('Content-Disposition', `inline; filename="${version.fileName}"`);
+          res.setHeader('Content-Disposition', contentDisposition('inline', version.fileName));
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           return res.end(htmlContent);
         }
@@ -4537,13 +4538,13 @@ router.get('/:id/versions/:versionId/download', authenticate, checkPermission('D
         const pdfFileName = `${cleanDocNum}.pdf`;
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Length', String(pdfBuffer.length));
-        res.setHeader('Content-Disposition', `attachment; filename="${pdfFileName}"`);
+        res.setHeader('Content-Disposition', contentDisposition('attachment', pdfFileName));
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         return res.end(Buffer.from(pdfBuffer));
       } catch (convErr: any) {
         console.error('[HTML->PDF] conversion failed (version):', convErr);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.setHeader('Content-Disposition', `inline; filename="${version.fileName}"`);
+        res.setHeader('Content-Disposition', contentDisposition('inline', version.fileName));
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         const rawHtml = await fs.promises.readFile(filePath, 'utf8');
         const baseDir = path.dirname(filePath);
@@ -4568,7 +4569,7 @@ router.get('/:id/versions/:versionId/download', authenticate, checkPermission('D
         const pdfFileName = `${cleanDocNum}.pdf`;
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Length', String(mergedBuffer.length));
-        res.setHeader('Content-Disposition', `${disposition}; filename="${pdfFileName}"`);
+        res.setHeader('Content-Disposition', contentDisposition(disposition, pdfFileName));
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         return res.end(mergedBuffer);
       }
@@ -4576,7 +4577,7 @@ router.get('/:id/versions/:versionId/download', authenticate, checkPermission('D
 
     // Send file with proper headers
     res.setHeader('Content-Type', version.mimeType || 'application/pdf');
-    res.setHeader('Content-Disposition', `${disposition}; filename="${version.fileName}"`);
+    res.setHeader('Content-Disposition', contentDisposition(disposition, version.fileName));
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     
     const fileStream = fs.createReadStream(filePath);
@@ -4762,7 +4763,7 @@ router.get('/:id/evidence/files/:fileId/download', async (req: Request, res: Res
     }
 
     res.setHeader('Content-Type', evidenceFile.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(evidenceFile.name)}"`);
+    res.setHeader('Content-Disposition', contentDisposition('inline', evidenceFile.name));
 
     const fileStream = fs.createReadStream(resolvedPath);
     fileStream.pipe(res);

@@ -131,7 +131,7 @@ async function seed() {
     }
     const oldName: string = slot === 'KIRI' ? tv.namaKetua : tv.namaSekretaris;
     const newName = signer.fullName.toUpperCase();
-    const title = `[UJI COBA TILAKA] Slot ${slot === 'KIRI' ? 'Kiri' : 'Kanan'} — jangan diproses/dikirim`;
+    const title = `[UJI COBA TILAKA] Slot ${slot === 'KIRI' ? 'Kiri' : 'Kanan'} - jangan diproses/dikirim`;
 
     // Ganti nama penandatangan di slot (isi surat & metadata) dan nomor surat. Tata letak tetap.
     let html = srcHtml.replace(new RegExp(escapeRe(oldName), 'gi'), newName);
@@ -188,7 +188,7 @@ async function seed() {
             documentId: docId,
             versionNum: 1,
             fileUrl: `uploads/${filename}`,
-            fileName: `${title}.html`,
+            fileName: `UJI-TILAKA-${slot}.html`,
             fileSize: Buffer.byteLength(html, 'utf8'),
             mimeType: 'text/html',
             changeNotes: 'Surat uji Tilaka (seed)',

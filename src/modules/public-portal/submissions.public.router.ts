@@ -14,6 +14,7 @@ import {
   getApiBaseUrl,
   ensureExistingFilePath,
 } from '../documents/documents.router.js';
+import { contentDisposition } from '../../lib/content-disposition.js';
 
 const router = Router();
 
@@ -681,13 +682,13 @@ router.get('/:id/invitation-letter/download', authenticatePublic, async (req: Pu
         const renderedHtml = await injectSignaturesToHtml(rawHtml, allSignatures, httpUrlBase);
 
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+        res.setHeader('Content-Disposition', contentDisposition('inline', fileName));
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         return res.end(renderedHtml);
       }
 
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+      res.setHeader('Content-Disposition', contentDisposition('inline', fileName));
       return res.sendFile(filePath);
     }
 
