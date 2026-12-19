@@ -691,10 +691,17 @@ router.post('/revoke', authenticate, requireTilakaEnabled, async (req: AuthReque
 });
 
 // ── SIGNING FLOW (TILAKA LITE + AMANAH QR CODE) ──────────────────────────────
-function tilakaQrOption(): { qr_option?: 'QRONLY' | 'QRCOMBINE' } {
-  const v = String(process.env.TILAKA_QR_OPTION || 'QRONLY').trim().toUpperCase();
-  if (v === 'NONE') return {};
-  return { qr_option: v === 'QRCOMBINE' ? 'QRCOMBINE' : 'QRONLY' };
+/**
+ * qr_option selalu QRONLY. Slot QR surat berbentuk persegi (model TILAKA) atau 1 × 1 (model DSNMUI),
+ * sedangkan Tilaka mewajibkan height < width untuk QRCOMBINE (QR + teks) — terbukti dari respons
+ * "invalid dimension: height (43) must be less than width (43) for qr_option: QRCOMBINE".
+ * TILAKA_QR_OPTION tidak dipakai lagi; bila masih di-set, hanya dicatat sebagai peringatan.
+ */
+const TILAKA_QR_OPTION = 'QRONLY' as const;
+if (process.env.TILAKA_QR_OPTION && process.env.TILAKA_QR_OPTION.trim().toUpperCase() !== TILAKA_QR_OPTION) {
+  console.warn(
+    `[Tilaka] TILAKA_QR_OPTION=${process.env.TILAKA_QR_OPTION} diabaikan: qr_option selalu QRONLY (model QR diatur di Pengaturan).`
+  );
 }
 
 router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: AuthRequest, res: Response) => {
@@ -830,10 +837,8 @@ router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: Au
             {
               user_identifier: user.tilakaName,
               email: signerEmail,
-              // Konfirmasi Tilaka: qr_option di body requestsign. Uji sandbox: QRONLY menempelkan QR
-              // Tilaka (signature_image diabaikan). TILAKA_QR_OPTION = QRONLY | QRCOMBINE | NONE
-              // untuk mencoba opsi lain tanpa ubah kode (NONE = field tidak dikirim).
-              ...tilakaQrOption(),
+              // Konfirmasi Tilaka: qr_option di body requestsign. QRONLY = QR saja (pas di slot persegi).
+              qr_option: TILAKA_QR_OPTION,
               reason: 'Ditandatangani secara elektronik melalui Sistem Digital Amanah DSN-MUI',
               location: 'Jakarta',
               width: prepared.placement.width,
