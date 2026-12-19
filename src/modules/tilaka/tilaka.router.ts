@@ -49,6 +49,12 @@ import {
   resolveDocumentQrModel,
 } from './tilaka-pdf.helper.js';
 import { TILAKA_SNK_TEXT, TILAKA_SNK_VERSION } from './consent/snk-com-07-019-v2.0-id.js';
+import {
+  getTilakaMonitoring,
+  NON_FINAL_STATUSES,
+  type SignSlot,
+  type SignStatusGroup,
+} from './tilaka-monitoring.js';
 
 const router = Router();
 
@@ -1065,6 +1071,131 @@ router.get('/sign/status/:requestId', authenticate, async (req: AuthRequest, res
   } catch (err: any) {
     console.error('[Tilaka] GET /sign/status error:', err);
     res.status(500).json({ status: 'error', message: err.message || 'Gagal memeriksa status tanda tangan' });
+  }
+});
+
+// ── DASHBOARD E-SIGN (monitoring penggunaan, khusus admin) ───────────────────────
+const MONITORING_ROLES = ['SUPER_ADMIN', 'ORG_ADMIN'];
+const KNOWN_SIGN_STATUSES = ['UNAUTHORIZED', 'PENDING', 'PROCESS', 'DONE', 'FAILED', 'DENIED', 'IDLE'];
+
+function parseDateParam(v: unknown, endOfDay = false): Date | undefined {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
+  const d = new Date(`${v}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+07:00`);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}
+
+async function lastMonitoringSync() {
+  const log = await prisma.auditLog.findFirst({
+    where: { action: 'TILAKA_MONITORING_SYNC' },
+    orderBy: { createdAt: 'desc' },
+    select: { createdAt: true, newValue: true, user: { select: { fullName: true } } },
+  });
+  return log ? { at: log.createdAt, by: log.user?.fullName || null, result: log.newValue } : null;
+}
+
+router.get('/monitoring', authenticate, authorize(MONITORING_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const pick = <T extends string>(v: unknown, allowed: readonly T[]) =>
+      typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : undefined;
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const pageSize = Math.min(100, Math.max(5, parseInt(String(req.query.pageSize || '20'), 10) || 20));
+    const from = parseDateParam(req.query.from);
+    const to = parseDateParam(req.query.to, true);
+    const status = pick<SignStatusGroup>(req.query.status, ['SELESAI', 'MENUNGGU_OTENTIKASI', 'DIPROSES', 'GAGAL']);
+    const slot = pick<SignSlot>(req.query.slot, ['KIRI', 'KANAN', 'TANPA_SLOT']);
+    const qrModel = pick<'DSNMUI' | 'TILAKA'>(req.query.qrModel, ['DSNMUI', 'TILAKA']);
+    const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 100) : undefined;
+
+    const [data, lastSync] = await Promise.all([
+      getTilakaMonitoring({
+        page,
+        pageSize,
+        ...(from ? { from } : {}),
+        ...(to ? { to } : {}),
+        ...(status ? { status } : {}),
+        ...(slot ? { slot } : {}),
+        ...(qrModel ? { qrModel } : {}),
+        ...(search ? { search } : {}),
+      }),
+      lastMonitoringSync(),
+    ]);
+    res.json({ status: 'success', data: { ...data, lastSync, config: getTilakaConfig() } });
+  } catch (err: any) {
+    console.error('[Tilaka] GET /monitoring error:', err);
+    res.status(500).json({ status: 'error', message: 'Gagal memuat data monitoring e-sign.' });
+  }
+});
+
+let monitoringSyncRunning = false;
+router.post('/monitoring/sync', authenticate, authorize(MONITORING_ROLES), async (req: AuthRequest, res: Response) => {
+  if (monitoringSyncRunning) {
+    return res.status(409).json({ status: 'error', message: 'Sinkronisasi sedang berjalan. Silakan tunggu.' });
+  }
+  monitoringSyncRunning = true;
+  const startedAt = Date.now();
+  try {
+    // Hanya permintaan yang belum final (90 hari terakhir); yang sudah final tidak berubah lagi.
+    const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+    const candidates = await prisma.tilakaSignRequest.findMany({
+      where: {
+        createdAt: { gte: since },
+        OR: [{ status: { in: NON_FINAL_STATUSES } }, { status: 'DONE', signedPdfUrl: null }],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+
+    const result = { checked: 0, changed: 0, finalized: 0, errors: 0, remaining: 0 };
+    const queue = [...candidates];
+    const worker = async () => {
+      for (let signReq = queue.shift(); signReq; signReq = queue.shift()) {
+        try {
+          const pulled = await pullSignStatusFromTilaka(signReq);
+          result.checked++;
+          if (pulled.finalized) result.finalized++;
+          const next = pulled.signStatus;
+          if (next !== signReq.status && KNOWN_SIGN_STATUSES.includes(next)) {
+            result.changed++;
+            // DONE & status gagal sudah disimpan oleh pullSignStatusFromTilaka; status antara disimpan di sini.
+            if (NON_FINAL_STATUSES.includes(next)) {
+              await prisma.tilakaSignRequest.update({ where: { id: signReq.id }, data: { status: next } });
+            }
+          }
+        } catch (err) {
+          result.errors++;
+          console.warn(`[Tilaka] monitoring sync ${signReq.requestId} gagal:`, err);
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    result.remaining = Math.max(
+      0,
+      (await prisma.tilakaSignRequest.count({
+        where: {
+          createdAt: { gte: since },
+          OR: [{ status: { in: NON_FINAL_STATUSES } }, { status: 'DONE', signedPdfUrl: null }],
+        },
+      }))
+    );
+
+    const summary = { ...result, durationMs: Date.now() - startedAt };
+    if (req.user?.id && req.user.organizationId) {
+      await recordAuditLog({
+        userId: req.user.id,
+        organizationId: req.user.organizationId,
+        action: 'TILAKA_MONITORING_SYNC',
+        resource: 'TILAKA',
+        details: summary,
+        ...(req.ip ? { ip: req.ip } : {}),
+        ...(req.get('user-agent') ? { userAgent: req.get('user-agent')! } : {}),
+      });
+    }
+    res.json({ status: 'success', data: { ...summary, lastSync: await lastMonitoringSync() } });
+  } catch (err: any) {
+    console.error('[Tilaka] POST /monitoring/sync error:', err);
+    res.status(500).json({ status: 'error', message: 'Sinkronisasi status dari penyelenggara sertifikat gagal.' });
+  } finally {
+    monitoringSyncRunning = false;
   }
 });
 
