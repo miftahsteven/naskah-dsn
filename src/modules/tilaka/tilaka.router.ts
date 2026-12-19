@@ -739,6 +739,16 @@ router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: Au
       return res.status(400).json({ status: 'error', message: 'Langkah persetujuan tidak valid atau sudah diproses.' });
     }
 
+    // Cegah tanda tangan ganda selama tanda tangan sebelumnya masih diverifikasi.
+    const waiting = await findWaitingSignRequest(documentId, { stepId });
+    if (waiting) {
+      return res.status(409).json({
+        status: 'error',
+        code: 'SIGN_PENDING_VERIFICATION',
+        message: 'Tanda tangan Anda untuk surat ini sedang menunggu verifikasi. Status akan diperbarui otomatis.',
+      });
+    }
+
     // Tilaka hanya untuk penandatangan pada surat yang mengaktifkan Tilaka.
     const mode = await resolveSigningMode(documentId, step);
     if (!mode.useTilaka) {
@@ -1056,6 +1066,63 @@ router.get('/sign/status/:requestId', authenticate, async (req: AuthRequest, res
   } catch (err: any) {
     console.error('[Tilaka] GET /sign/status error:', err);
     res.status(500).json({ status: 'error', message: err.message || 'Gagal memeriksa status tanda tangan' });
+  }
+});
+
+// ── TANDA TANGAN YANG MENUNGGU VERIFIKASI (untuk halaman detail surat) ──────────
+// Setelah otentikasi di webview, tanda tangan diverifikasi oleh penyelenggara sertifikat
+// (otomatis di sandbox; di production dapat melalui verifikasi manual). Selama itu langkah
+// workflow masih PENDING, jadi aplikasi perlu tahu agar menampilkan "Menunggu verifikasi".
+const WAITING_VERIFICATION = ['PENDING', 'PROCESS'];
+
+async function findWaitingSignRequest(documentId: string, where: Record<string, unknown> = {}) {
+  const version = await prisma.documentVersion.findFirst({
+    where: { documentId },
+    orderBy: { versionNum: 'desc' },
+    select: { createdAt: true },
+  });
+  return prisma.tilakaSignRequest.findFirst({
+    where: {
+      documentId,
+      ...where,
+      ...(version ? { createdAt: { gte: version.createdAt } } : {}),
+      OR: [{ status: { in: WAITING_VERIFICATION } }, { status: 'DONE', signedPdfUrl: null }],
+    },
+    orderBy: { updatedAt: 'desc' },
+  });
+}
+
+router.get('/sign/pending/:documentId', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    const documentId = String(req.params.documentId);
+    let signReq = await findWaitingSignRequest(documentId);
+    if (!signReq) return res.json({ status: 'success', data: { pending: false } });
+
+    // Penandatangan sendiri: cek langsung ke penyelenggara (paling lama sekali per 5 detik).
+    if (signReq.userId === req.user!.id && Date.now() - signReq.updatedAt.getTime() > 5000) {
+      try {
+        await pullSignStatusFromTilaka(signReq);
+      } catch (err) {
+        console.warn('[Tilaka] /sign/pending: gagal memeriksa status:', err);
+      }
+      signReq = await findWaitingSignRequest(documentId);
+      if (!signReq) return res.json({ status: 'success', data: { pending: false, justCompleted: true } });
+    }
+
+    const signer = await prisma.user.findUnique({ where: { id: signReq.userId }, select: { fullName: true } });
+    res.json({
+      status: 'success',
+      data: {
+        pending: true,
+        requestId: signReq.userId === req.user!.id ? signReq.requestId : undefined,
+        stepId: signReq.stepId,
+        isMine: signReq.userId === req.user!.id,
+        signerName: signer?.fullName || null,
+        since: signReq.updatedAt,
+      },
+    });
+  } catch (err: any) {
+    res.status(500).json({ status: 'error', message: err.message || 'Gagal memeriksa status verifikasi' });
   }
 });
 
