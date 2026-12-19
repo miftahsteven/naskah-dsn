@@ -1,10 +1,13 @@
 /**
- * Surat uji Tilaka: 2 surat keluar untuk menguji posisi & ukuran QR tanda tangan
- * (slot KIRI dan slot KANAN) dengan satu akun penguji, TANPA melibatkan pejabat DSN-MUI.
+ * Surat uji Tilaka: 4 surat keluar untuk menguji posisi, ukuran, dan pemilihan QR tanda tangan
+ * (slot KIRI/KANAN × toggle "Tanda tangan Tilaka" ON/OFF) dengan satu akun penguji, TANPA
+ * melibatkan pejabat DSN-MUI.
+ *   UJI-TILAKA-KIRI / UJI-TILAKA-KANAN          toggle Tilaka ON  → webview Tilaka, QR sesuai Pengaturan
+ *   UJI-TILAKA-OFF-KIRI / UJI-TILAKA-OFF-KANAN  toggle Tilaka OFF → alur lama (PIN saja), QR DSN-MUI
  *
  * Jalankan DI SERVER produksi (file HTML surat harus berada di folder uploads server):
  *   npx tsx scripts/seed-tilaka-test-letters.ts                 # pratinjau saja (tidak menulis apa pun)
- *   npx tsx scripts/seed-tilaka-test-letters.ts --apply         # buat 2 surat uji
+ *   npx tsx scripts/seed-tilaka-test-letters.ts --apply         # buat surat uji yang belum ada
  *   npx tsx scripts/seed-tilaka-test-letters.ts --remove        # pratinjau penghapusan
  *   npx tsx scripts/seed-tilaka-test-letters.ts --remove --apply  # hapus surat uji + datanya
  *
@@ -122,8 +125,15 @@ async function seed() {
   const createdAt = new Date(Date.UTC(now.getFullYear() - 1, 11, 31, 5, 0, 0));
   const uploadDir = path.resolve(process.cwd(), process.env.UPLOAD_DIR || 'uploads');
 
-  for (const slot of ['KIRI', 'KANAN'] as const) {
-    const documentNumber = `${PREFIX}${slot}/DSN-MUI/${roman}/${now.getFullYear()}`;
+  const variants = [
+    { slot: 'KIRI', tilaka: true },
+    { slot: 'KANAN', tilaka: true },
+    { slot: 'KIRI', tilaka: false },
+    { slot: 'KANAN', tilaka: false },
+  ] as const;
+  for (const { slot, tilaka } of variants) {
+    const code = `${tilaka ? '' : 'OFF-'}${slot}`;
+    const documentNumber = `${PREFIX}${code}/DSN-MUI/${roman}/${now.getFullYear()}`;
     const exists = await prisma.document.findUnique({ where: { documentNumber }, select: { id: true } });
     if (exists) {
       log(`${documentNumber} sudah ada (id ${exists.id}), dilewati. Pakai --remove --apply untuk membuat ulang.`);
@@ -131,7 +141,7 @@ async function seed() {
     }
     const oldName: string = slot === 'KIRI' ? tv.namaKetua : tv.namaSekretaris;
     const newName = signer.fullName.toUpperCase();
-    const title = `[UJI COBA TILAKA] Slot ${slot === 'KIRI' ? 'Kiri' : 'Kanan'} - jangan diproses/dikirim`;
+    const title = `[UJI COBA ${tilaka ? 'TILAKA ON' : 'TILAKA OFF / QR DSN'}] Slot ${slot === 'KIRI' ? 'Kiri' : 'Kanan'} - jangan diproses/dikirim`;
 
     // Ganti nama penandatangan di slot (isi surat & metadata) dan nomor surat. Tata letak tetap.
     let html = srcHtml.replace(new RegExp(escapeRe(oldName), 'gi'), newName);
@@ -141,15 +151,15 @@ async function seed() {
     meta.pemparafList = [];
     meta.approverList = [];
     meta.penandatanganList = [{ userId: signer.id }];
-    meta.useTilakaSign = true;
+    meta.useTilakaSign = tilaka;
     meta.ujiCobaTilaka = true;
     html = html.replace(METADATA_RE, (_m, a, _b, c) => `${a}${JSON.stringify(meta)}${c}`);
 
     const occurrences = (html.match(new RegExp(escapeRe(newName), 'g')) || []).length;
     if (occurrences < 2) throw new Error(`Nama slot ${slot} tidak berhasil diganti (ditemukan ${occurrences}).`);
 
-    const filename = `file-uji-tilaka-${slot.toLowerCase()}-${Date.now()}.html`;
-    log(`${APPLY ? 'Membuat' : 'Akan membuat'}: ${documentNumber} — slot ${slot} = ${newName} (menggantikan ${oldName})`);
+    const filename = `file-uji-tilaka-${code.toLowerCase()}-${Date.now()}.html`;
+    log(`${APPLY ? 'Membuat' : 'Akan membuat'}: ${documentNumber} — Tilaka ${tilaka ? 'ON' : 'OFF'}, slot ${slot} = ${newName} (menggantikan ${oldName})`);
     if (!APPLY) {
       if (PREVIEW_DIR) {
         fs.mkdirSync(PREVIEW_DIR, { recursive: true });
@@ -188,7 +198,7 @@ async function seed() {
             documentId: docId,
             versionNum: 1,
             fileUrl: `uploads/${filename}`,
-            fileName: `UJI-TILAKA-${slot}.html`,
+            fileName: `UJI-TILAKA-${code}.html`,
             fileSize: Buffer.byteLength(html, 'utf8'),
             mimeType: 'text/html',
             changeNotes: 'Surat uji Tilaka (seed)',

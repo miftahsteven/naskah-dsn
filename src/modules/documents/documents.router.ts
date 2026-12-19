@@ -3295,6 +3295,15 @@ export async function signatureQrDataUrl(signatureDocumentId: string): Promise<s
   return getCachedQrCode(`${rawFrontendUrl}${officePath}/verify/document/${signatureDocumentId}`);
 }
 
+/** Path PDF bertanda tangan Tilaka untuk versi surat saat ini (null bila tidak ada). */
+async function currentTilakaSignedPdfPath(documentId: string, authHeader?: string): Promise<string | null> {
+  const { findCurrentTilakaSignedPdf } = await import('../tilaka/tilaka-pdf.helper.js');
+  const signed = await findCurrentTilakaSignedPdf(documentId);
+  if (!signed?.signedPdfUrl) return null;
+  const p = await ensureExistingFilePath(signed.signedPdfUrl, documentId, authHeader);
+  return p && fs.existsSync(p) ? p : null;
+}
+
 /** injectSignaturesToHtml + QR Tilaka (model TILAKA) dari PDF bertanda tangan. */
 async function renderSignedHtml(documentId: string, rawHtml: string, signatures: any[], baseUrl: string): Promise<string> {
   const { injectSignaturesWithTilakaQr } = await import('../tilaka/tilaka-preview.js');
@@ -4443,7 +4452,7 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
         const fileUrlBase = new URL(`file://${path.resolve(baseDir)}/`).href;
         const httpUrlBase = getApiBaseUrl(req) + '/';
         const baseUrl = httpUrlBase;
-        const htmlContent = await injectSignaturesToHtml(rawHtml, document.signatures || [], baseUrl);
+        const htmlContent = await renderSignedHtml(document.id, rawHtml, document.signatures || [], baseUrl);
         return res.end(htmlContent);
       }
     }
@@ -4531,13 +4540,28 @@ router.get('/:id/versions/:versionId/download', authenticate, checkPermission('D
         const httpUrlBase = getApiBaseUrl(req) + '/';
         const baseUrl = httpUrlBase;
 
-        const htmlContent = await injectSignaturesToHtml(rawHtml, document.signatures || [], baseUrl);
+        // Versi terbaru: QR Tilaka (model TILAKA) dan PDF bertanda tangan Tilaka berlaku untuk versi ini.
+        const isLatestVersion = document.versions[0]?.id === version.id;
+        const htmlContent = isLatestVersion
+          ? await renderSignedHtml(document.id, rawHtml, document.signatures || [], baseUrl)
+          : await injectSignaturesToHtml(rawHtml, document.signatures || [], baseUrl);
 
         if (previewMode) {
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
           res.setHeader('Content-Disposition', contentDisposition('inline', version.fileName));
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           return res.end(htmlContent);
+        }
+
+        const tilakaPdfPath = isLatestVersion ? await currentTilakaSignedPdfPath(document.id, req.headers.authorization) : null;
+        if (tilakaPdfPath) {
+          const cleanNum = (document.documentNumber || document.title || version.fileName || 'surat_keluar')
+            .replace(/[\/\\?%*:|"<>]/g, '_')
+            .replace(/\.(html?|htm|pdf)$/i, '');
+          const disp = req.query.download === '1' || req.query.download === 'true' ? 'attachment' : 'inline';
+          res.setHeader('Content-Type', 'application/pdf');
+          res.setHeader('Content-Disposition', contentDisposition(disp, `${cleanNum}.pdf`));
+          return fs.createReadStream(tilakaPdfPath).pipe(res);
         }
 
         const pdfBuffer = await convertHtmlToPdfBuffer(htmlContent, document.evidenceFiles || []);
@@ -5030,6 +5054,17 @@ export async function getDocumentPdfBuffer(
     .replace(/[\/\\?%*:|"<>]/g, '_');
   const safePdfFileName = `${cleanDocNum}.pdf`;
 
+  // Surat bertanda tangan Tilaka: kirim PDF yang ditandatangani (sah), bukan PDF render ulang.
+  const tilakaPdfPath = await currentTilakaSignedPdfPath(document.id, authHeader);
+  if (tilakaPdfPath) {
+    return {
+      buffer: await fs.promises.readFile(tilakaPdfPath),
+      fileName: safePdfFileName,
+      title: document.title,
+      documentNumber: document.documentNumber || '',
+    };
+  }
+
   if (isHtml) {
     const rawHtml = await fs.promises.readFile(filePath, 'utf8');
     const httpUrlBase = req ? (getApiBaseUrl(req) + '/') : 'http://localhost:4002/api/';
@@ -5055,7 +5090,7 @@ export async function getDocumentPdfBuffer(
       });
     }
 
-    const htmlContent = await injectSignaturesToHtml(rawHtml, allSignatures, baseUrl);
+    const htmlContent = await renderSignedHtml(document.id, rawHtml, allSignatures, baseUrl);
 
     const cachePdfPath = path.join(path.dirname(filePath), `${path.basename(filePath, path.extname(filePath))}_cached_v2.pdf`);
     let useCached = false;
