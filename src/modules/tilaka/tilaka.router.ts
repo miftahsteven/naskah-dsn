@@ -711,14 +711,13 @@ router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: Au
       return res.status(400).json({ status: 'error', message: 'documentId dan stepId wajib diisi.' });
     }
 
-    // Verify Amanah PIN if provided / configured
+    // PIN Amanah tidak diwajibkan: tanda tangan tersertifikasi diautentikasi oleh MFA penyelenggara
+    // sertifikat di webview (Tilaka Name + kata sandi, lalu face recognition / OTP). Aplikasi
+    // versi lama masih mengirim PIN; bila dikirim, PIN tetap diverifikasi.
     const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
     if (!user) return res.status(404).json({ status: 'error', message: 'User tidak ditemukan' });
 
-    if (user.pinHash) {
-      if (!pin) {
-        return res.status(400).json({ status: 'error', message: 'PIN Keamanan diperlukan.' });
-      }
+    if (user.pinHash && pin) {
       const isPinValid = await AuthService.comparePassword(pin, user.pinHash);
       if (!isPinValid) {
         return res.status(401).json({ status: 'error', message: 'PIN yang Anda masukkan salah.' });
