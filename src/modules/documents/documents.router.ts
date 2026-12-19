@@ -3286,6 +3286,21 @@ async function getCachedQrCode(payload: string): Promise<string> {
   return qrDataUrl;
 }
 
+/** Gambar QR (data URL) yang dipakai injectSignaturesToHtml untuk tanda tangan dengan documentId ini. */
+export async function signatureQrDataUrl(signatureDocumentId: string): Promise<string> {
+  const rawFrontendUrl = (process.env.FRONTEND_URL || 'https://amanah.dsnmui.or.id').trim().replace(/\/+$/, '');
+  const officePath = process.env.FRONTEND_OFFICE_PATH !== undefined
+    ? process.env.FRONTEND_OFFICE_PATH
+    : (rawFrontendUrl.endsWith('/office') ? '' : '/office');
+  return getCachedQrCode(`${rawFrontendUrl}${officePath}/verify/document/${signatureDocumentId}`);
+}
+
+/** injectSignaturesToHtml + QR Tilaka (model TILAKA) dari PDF bertanda tangan. */
+async function renderSignedHtml(documentId: string, rawHtml: string, signatures: any[], baseUrl: string): Promise<string> {
+  const { injectSignaturesWithTilakaQr } = await import('../tilaka/tilaka-preview.js');
+  return injectSignaturesWithTilakaQr(documentId, rawHtml, signatures, baseUrl, injectSignaturesToHtml, signatureQrDataUrl);
+}
+
 export async function injectSignaturesToHtml(rawHtml: string, signatures: any[], baseUrl: string): Promise<string> {
   const signedSigs = (signatures || []).filter((s: any) => s.signedAt);
 
@@ -3440,13 +3455,7 @@ export async function injectSignaturesToHtml(rawHtml: string, signatures: any[],
 
   const signatureRows = await Promise.all(validSigners.map(async (v) => {
     const s = v.sig;
-    const rawFrontendUrl = (process.env.FRONTEND_URL || 'https://amanah.dsnmui.or.id').trim().replace(/\/+$/, '');
-    const officePath = process.env.FRONTEND_OFFICE_PATH !== undefined
-      ? process.env.FRONTEND_OFFICE_PATH
-      : (rawFrontendUrl.endsWith('/office') ? '' : '/office');
-    const payload = `${rawFrontendUrl}${officePath}/verify/document/${s.documentId}`;
-    
-    const qrDataUrl = await getCachedQrCode(payload);
+    const qrDataUrl = await signatureQrDataUrl(s.documentId);
 
     // Build comprehensive candidates list for name matching
     const candidates: string[] = [];
@@ -4239,7 +4248,8 @@ router.get('/:id/render', authenticate, async (req: AuthRequest, res: Response) 
     const rawHtml = await fs.promises.readFile(filePath, 'utf8');
     // Use HTTP base URL so all images (like logos) load correctly in html2pdf
     const httpUrlBase = getApiBaseUrl(req) + '/';
-    const htmlContent = await injectSignaturesToHtml(rawHtml, allSignatures, httpUrlBase);
+    // Surat bermodel QR Tilaka: QR penandatangan Tilaka diambil dari PDF bertanda tangan.
+    const htmlContent = await renderSignedHtml(document.id, rawHtml, allSignatures, httpUrlBase);
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Disposition', contentDisposition('inline', version.fileName));
@@ -4361,7 +4371,7 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
           });
         }
 
-        const htmlContent = await injectSignaturesToHtml(rawHtml, allSignatures, baseUrl);
+        const htmlContent = await renderSignedHtml(document.id, rawHtml, allSignatures, baseUrl);
 
         if (previewMode) {
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
