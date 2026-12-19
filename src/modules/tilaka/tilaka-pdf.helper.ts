@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import qrcode from 'qrcode';
@@ -10,6 +11,7 @@ import {
   injectSignaturesToHtml,
   launchPuppeteerBrowser,
 } from '../documents/documents.router.js';
+import { isSignerStep, type TilakaQrModel } from './tilaka-config.js';
 
 export interface SignaturePlacement {
   coordinateX: number;
@@ -25,6 +27,7 @@ export interface PreparedTilakaPdf {
   qrPayload: string;
   placement: SignaturePlacement;
   originalFilename: string;
+  qrModel: TilakaQrModel;
 }
 
 /**
@@ -380,13 +383,77 @@ export async function renderPdfWithSignerPlacement(
   return { pdfBuffer, placement: null };
 }
 
+// ── MODEL QR & PENGUNCIAN PER SURAT ─────────────────────────────────────────
+// PDF hasil Tilaka adalah tanda tangan sertifikasi (DocMDP P=2): setelah tanda tangan pertama
+// hanya boleh ditambah tanda tangan lain; menambah gambar/anotasi membuat tanda tangan
+// sebelumnya tidak sah. Karena itu:
+// - Model DSNMUI: seluruh tampilan (QR DSN-MUI semua penandatangan) harus final sebelum tanda
+//   tangan pertama. PDF dirender lewat jalur yang sama dengan surat sebelum Tilaka (posisi QR di
+//   antara jabatan & nama tidak berubah), lalu setiap penandatangan menambah tanda tangan Tilaka
+//   tak terlihat (1 × 1 pt) di atas PDF tersebut.
+// - Model TILAKA: QR Tilaka adalah tampilan tanda tangan itu sendiri, ditempel Tilaka di slot QR
+//   penandatangan (posisi & ukuran persis QR DSN-MUI, diukur dari PDF).
+// Model dikunci per versi surat oleh tanda tangan Tilaka pertama, agar penggantian pengaturan di
+// tengah alur tidak membuat tampilan surat campur aduk.
+
+const REQUEST_PREFIX: Record<TilakaQrModel, string> = { DSNMUI: 'amn-d-', TILAKA: 'amn-t-' };
+
+/** request_id Tilaka yang menyimpan model QR (tanpa perubahan skema DB). */
+export function buildTilakaRequestId(model: TilakaQrModel): string {
+  // Panjang tetap 36 karakter seperti request_id sebelumnya (prefix 6 + 30 hex acak).
+  return `${REQUEST_PREFIX[model]}${crypto.randomUUID().replace(/-/g, '').slice(0, 30)}`;
+}
+
+/** Model QR dari request_id. request_id lama (`amn-<hex>`) dibuat dengan QR Tilaka. */
+export function qrModelFromRequestId(requestId: string): TilakaQrModel {
+  return requestId.startsWith(REQUEST_PREFIX.DSNMUI) ? 'DSNMUI' : 'TILAKA';
+}
+
+export class TilakaSigningError extends Error {
+  constructor(public code: string, message: string) {
+    super(message);
+  }
+}
+
+/** Ukuran tanda tangan Tilaka tak terlihat pada model DSNMUI (arahan Tilaka: width & height = 1). */
+const INVISIBLE_SIZE = 1;
+
+/**
+ * PDF Tilaka terakhir yang sah untuk versi surat saat ini (dibuat setelah versi terakhir).
+ * PDF dari versi sebelumnya (sebelum revisi) tidak dipakai lagi.
+ */
+export async function findCurrentTilakaSignedPdf(documentId: string) {
+  const latestVersion = await prisma.documentVersion.findFirst({
+    where: { documentId },
+    orderBy: { versionNum: 'desc' },
+    select: { createdAt: true },
+  });
+  return prisma.tilakaSignRequest.findFirst({
+    where: {
+      documentId,
+      status: 'DONE',
+      signedPdfUrl: { not: null },
+      ...(latestVersion ? { createdAt: { gte: latestVersion.createdAt } } : {}),
+    },
+    orderBy: { updatedAt: 'desc' },
+    select: { requestId: true, signedPdfUrl: true },
+  });
+}
+
+/** Model QR yang berlaku untuk surat: terkunci oleh tanda tangan Tilaka pertama, selain itu pengaturan admin. */
+export async function resolveDocumentQrModel(documentId: string, configured: TilakaQrModel): Promise<TilakaQrModel> {
+  const prev = await findCurrentTilakaSignedPdf(documentId);
+  return prev ? qrModelFromRequestId(prev.requestId) : configured;
+}
+
 /**
  * Prepare PDF buffer + Amanah QR Code (Base64) + placement coordinates for Tilaka Lite /requestsign.
  */
 export async function prepareDocumentForTilakaSigning(
   documentId: string,
   userId: string,
-  baseUrl: string
+  baseUrl: string,
+  configuredModel: TilakaQrModel
 ): Promise<PreparedTilakaPdf> {
   const doc = await prisma.document.findUnique({
     where: { id: documentId },
@@ -394,6 +461,14 @@ export async function prepareDocumentForTilakaSigning(
       versions: { orderBy: { versionNum: 'desc' }, take: 1 },
       signatures: { include: { user: { select: { id: true, fullName: true, jobTitle: true } } } },
       evidenceFiles: true,
+      workflowInstances: {
+        include: {
+          steps: {
+            orderBy: { stepNumber: 'asc' },
+            include: { user: { select: { id: true, fullName: true, jobTitle: true } } },
+          },
+        },
+      },
     },
   });
 
@@ -411,68 +486,137 @@ export async function prepareDocumentForTilakaSigning(
     .replace(/[^a-zA-Z0-9-_]/g, '_')
     .slice(0, 60);
 
-  // If a signed Tilaka PDF already exists (multi-signer sequential), sign on top of that PDF
-  const existingTilakaDone = await prisma.tilakaSignRequest.findFirst({
-    where: { documentId, status: 'DONE', signedPdfUrl: { not: null } },
-    orderBy: { updatedAt: 'desc' },
-  });
+  // Penandatangan berikutnya menandatangani di atas PDF Tilaka sebelumnya (versi surat yang sama)
+  // agar tanda tangan elektronik sebelumnya tetap sah. Model QR ikut PDF tersebut.
+  const previous = await findCurrentTilakaSignedPdf(documentId);
+  const qrModel: TilakaQrModel = previous ? qrModelFromRequestId(previous.requestId) : configuredModel;
+  let previousPdf: Buffer | null = null;
+  if (previous?.signedPdfUrl) {
+    const signedPath = resolveUploadFile(previous.signedPdfUrl);
+    if (!signedPath) {
+      throw new TilakaSigningError(
+        'TILAKA_PREVIOUS_PDF_MISSING',
+        'PDF bertanda tangan Tilaka sebelumnya tidak ditemukan di server. Hubungi admin sebelum melanjutkan.'
+      );
+    }
+    previousPdf = fs.readFileSync(signedPath);
+  }
 
   const filePath = resolveUploadFile(latestVersion.fileUrl);
   if (!filePath) {
     throw new Error(`File dokumen tidak ditemukan di server: ${latestVersion.fileUrl}`);
   }
+  const base = { qrDataUrl, qrPayload, qrModel, originalFilename: `${safeBaseName}.pdf` };
 
-  // Case A: Latest version is already a PDF file
+  // Case A: surat berupa PDF unggahan (tanpa slot QR)
   if (!filePath.toLowerCase().endsWith('.html')) {
     return {
-      pdfBuffer: fs.readFileSync(filePath),
-      qrDataUrl,
-      qrPayload,
-      placement: { ...FALLBACK_PLACEMENT },
-      originalFilename: `${safeBaseName}.pdf`,
+      ...base,
+      pdfBuffer: previousPdf || fs.readFileSync(filePath),
+      placement:
+        qrModel === 'DSNMUI'
+          ? { coordinateX: 1, coordinateY: 1, width: INVISIBLE_SIZE, height: INVISIBLE_SIZE, pageNumber: 1 }
+          : { ...FALLBACK_PLACEMENT },
     };
   }
 
-  // Case B: surat HTML -> render PDF dengan penanda di slot QR penandatangan saat ini,
-  // ukur posisinya di PDF, dan Tilaka menempelkan QR-nya tepat di slot tersebut.
+  // Case B: surat HTML
   const rawHtml = fs.readFileSync(filePath, 'utf8');
   const currentUser = await prisma.user.findUnique({
     where: { id: userId },
     select: { id: true, fullName: true, jobTitle: true },
   });
 
-  const simulatedSigs = [
-    ...doc.signatures,
+  // Tanda tangan yang sudah ada, dihimpun persis seperti unduhan surat (signatures + langkah APPROVED).
+  const existingSigs: any[] = [...doc.signatures];
+  const steps = doc.workflowInstances.flatMap((wf) => wf.steps);
+  for (const st of steps) {
+    if (st.status === 'APPROVED' && st.userId && !existingSigs.some((s) => s.userId === st.userId)) {
+      existingSigs.push({
+        id: st.id,
+        documentId,
+        userId: st.userId,
+        signedAt: st.actionedAt || st.updatedAt || new Date(),
+        user: st.user,
+      });
+    }
+  }
+  const alreadySigned = (uid: string) => existingSigs.some((s) => s.userId === uid);
+
+  // Ukur slot QR penandatangan saat ini (penanda putih di PDF yang dirender dengan jalur resmi).
+  const markerSigs = [
+    ...existingSigs,
     {
-      // URL QR internal dibuat per dokumen (sama untuk semua penandatangan). documentId khusus
-      // membuat QR penandatangan saat ini unik sehingga bisa diganti penanda; QR ini tidak tampil.
+      // QR internal dibuat per dokumen (sama untuk semua). documentId khusus membuat QR penandatangan
+      // saat ini unik agar bisa diganti penanda; QR ini hanya untuk pengukuran, tidak tampil.
       documentId: `${documentId}#tilaka-signer`,
       userId,
       signedAt: new Date(),
       user: currentUser,
     },
   ];
+  const htmlWithMarkerSigner = await injectSignaturesToHtml(rawHtml, markerSigs, baseUrl);
+  const htmlWithoutSigner = await injectSignaturesToHtml(rawHtml, existingSigs, baseUrl);
 
-  // QR Amanah penandatangan saat ini dirender sebagai penanda putih, lalu posisinya diukur dari PDF.
-  const htmlWithSigner = await injectSignaturesToHtml(rawHtml, simulatedSigs, baseUrl);
-  const htmlWithoutSigner = await injectSignaturesToHtml(rawHtml, doc.signatures, baseUrl);
-  const rendered = await renderPdfWithSignerPlacement(htmlWithSigner, htmlWithoutSigner, doc.evidenceFiles || []);
-  const placement = rendered.placement || { ...FALLBACK_PLACEMENT };
-
-  // Penandatangan berikutnya (berurutan) menandatangani di atas PDF Tilaka sebelumnya agar
-  // tanda tangan elektronik sebelumnya tetap sah; posisinya tetap dari pengukuran di atas
-  // (tata letak sama karena slot QR selalu berukuran tetap).
-  let pdfBuffer = rendered.pdfBuffer;
-  if (existingTilakaDone?.signedPdfUrl) {
-    const signedPath = resolveUploadFile(existingTilakaDone.signedPdfUrl);
-    if (signedPath) pdfBuffer = fs.readFileSync(signedPath);
+  if (qrModel === 'TILAKA') {
+    const rendered = await renderPdfWithSignerPlacement(htmlWithMarkerSigner, htmlWithoutSigner, doc.evidenceFiles || []);
+    if (!rendered.placement) {
+      // Jangan menempelkan tanda tangan di posisi tebakan.
+      throw new TilakaSigningError(
+        'TILAKA_NO_SIGNER_SLOT',
+        `Nama Anda (${currentUser?.fullName || '-'}) tidak tercantum pada slot penandatangan surat ini, sehingga posisi QR tidak dapat ditentukan. Perbaiki nama penandatangan pada surat, lalu coba lagi.`
+      );
+    }
+    return { ...base, pdfBuffer: previousPdf || rendered.pdfBuffer, placement: rendered.placement };
   }
 
+  // Model DSNMUI. PDF pertama dirender sekali dengan QR DSN-MUI SEMUA penandatangan (yang sudah,
+  // sedang, dan akan menandatangani) lewat jalur render surat yang sama seperti sebelum Tilaka.
+  // QR berisi tautan verifikasi dokumen; status tiap penandatangan tampil di halaman verifikasi.
+  const signerSigs = (u: { id: string; fullName: string | null; jobTitle: string | null } | null, uid: string) => ({
+    documentId,
+    userId: uid,
+    signedAt: new Date(),
+    user: u,
+  });
+  const finalSigs: any[] = [...existingSigs];
+  if (!alreadySigned(userId)) finalSigs.push(signerSigs(currentUser, userId));
+  for (const st of steps) {
+    if (
+      st.userId &&
+      st.status !== 'APPROVED' &&
+      st.status !== 'REJECTED' &&
+      isSignerStep(st) &&
+      !finalSigs.some((s) => s.userId === st.userId)
+    ) {
+      finalSigs.push(signerSigs(st.user, st.userId));
+    }
+  }
+
+  const [measured, finalPdf] = await Promise.all([
+    renderPdfWithSignerPlacement(htmlWithMarkerSigner, htmlWithoutSigner, doc.evidenceFiles || []),
+    previousPdf
+      ? Promise.resolve(previousPdf)
+      : injectSignaturesToHtml(rawHtml, finalSigs, baseUrl).then((html) =>
+          convertHtmlToPdfBuffer(html, doc.evidenceFiles || [])
+        ),
+  ]);
+
+  // Tanda tangan tak terlihat 1 × 1 pt diletakkan di sudut kiri-atas QR DSN-MUI penandatangan
+  // (pola finder QR yang gelap), sehingga tidak tampak di surat.
+  const p = measured.placement;
+  if (!p) {
+    console.warn('[TilakaPDF] Model DSNMUI: penandatangan tanpa slot QR; tanda tangan tak terlihat di sudut halaman 1.');
+  }
   return {
-    pdfBuffer,
-    qrDataUrl,
-    qrPayload,
-    placement,
-    originalFilename: `${safeBaseName}.pdf`,
+    ...base,
+    pdfBuffer: finalPdf,
+    placement: {
+      coordinateX: p ? p.coordinateX + 1 : 1,
+      coordinateY: p ? p.coordinateY + 1 : 1,
+      width: INVISIBLE_SIZE,
+      height: INVISIBLE_SIZE,
+      pageNumber: p ? p.pageNumber : 1,
+    },
   };
 }

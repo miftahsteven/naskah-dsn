@@ -14,10 +14,25 @@ import type { AuthRequest } from '../../middleware/auth.js';
  * Default NONAKTIF: Tilaka adalah addon, sistem tetap berjalan dengan QR internal
  * sampai admin menyalakannya (mis. saat kuota Tilaka tersedia).
  */
+/**
+ * Model QR Code pada surat yang ditandatangani lewat Tilaka:
+ * - DSNMUI (default): tampilan surat persis seperti sebelum Tilaka. QR DSN-MUI dirender oleh
+ *   Amanah di antara jabatan dan nama pejabat; tanda tangan Tilaka dibuat tak terlihat (width &
+ *   height = 1, sesuai arahan Tilaka) tetapi tetap tertanam secara kriptografis di PDF.
+ * - TILAKA: Tilaka menempelkan QR miliknya tepat di slot QR DSN-MUI (posisi & ukuran sama).
+ */
+export type TilakaQrModel = 'DSNMUI' | 'TILAKA';
+export const TILAKA_QR_MODELS: readonly TilakaQrModel[] = ['DSNMUI', 'TILAKA'];
+
 export interface TilakaConfig {
   enabled: boolean;
+  qrModel: TilakaQrModel;
   updatedAt: string;
   updatedBy?: string;
+}
+
+function normalizeQrModel(v: unknown): TilakaQrModel {
+  return v === 'TILAKA' ? 'TILAKA' : 'DSNMUI';
 }
 
 const TILAKA_CONFIG_PATH = path.resolve(process.cwd(), 'data', 'tilaka-config.json');
@@ -28,6 +43,7 @@ export function getTilakaConfig(): TilakaConfig {
       const parsed = JSON.parse(fs.readFileSync(TILAKA_CONFIG_PATH, 'utf-8'));
       return {
         enabled: parsed.enabled === true,
+        qrModel: normalizeQrModel(parsed.qrModel),
         updatedAt: parsed.updatedAt || new Date(0).toISOString(),
         ...(parsed.updatedBy ? { updatedBy: String(parsed.updatedBy) } : {}),
       };
@@ -35,19 +51,31 @@ export function getTilakaConfig(): TilakaConfig {
   } catch (err) {
     console.warn('[Tilaka Config] Gagal membaca tilaka-config.json, pakai default (nonaktif):', err);
   }
-  return { enabled: false, updatedAt: new Date(0).toISOString() };
+  return { enabled: false, qrModel: 'DSNMUI', updatedAt: new Date(0).toISOString() };
 }
 
-export function saveTilakaConfig(enabled: boolean, updatedBy?: string): TilakaConfig {
+/** Simpan sebagian pengaturan (field yang tidak dikirim tetap). Ditulis atomik (tmp + rename). */
+export function saveTilakaConfig(
+  patch: { enabled?: boolean; qrModel?: TilakaQrModel },
+  updatedBy?: string
+): TilakaConfig {
+  const current = getTilakaConfig();
   const next: TilakaConfig = {
-    enabled,
+    enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
+    qrModel: patch.qrModel ? normalizeQrModel(patch.qrModel) : current.qrModel,
     updatedAt: new Date().toISOString(),
     ...(updatedBy ? { updatedBy } : {}),
   };
   const dir = path.dirname(TILAKA_CONFIG_PATH);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(TILAKA_CONFIG_PATH, JSON.stringify(next, null, 2), 'utf-8');
+  const tmp = `${TILAKA_CONFIG_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf-8', mode: 0o600 });
+  fs.renameSync(tmp, TILAKA_CONFIG_PATH);
   return next;
+}
+
+export function getTilakaQrModel(): TilakaQrModel {
+  return getTilakaConfig().qrModel;
 }
 
 export function isTilakaEnabled(): boolean {

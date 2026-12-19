@@ -4296,7 +4296,13 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
     const tilakaSigned = isPreviewHtml
       ? null
       : await prisma.tilakaSignRequest.findFirst({
-          where: { documentId: document.id, status: 'DONE', signedPdfUrl: { not: null } },
+          // Hanya PDF Tilaka untuk versi surat saat ini; setelah surat direvisi, PDF lama tidak dipakai.
+          where: {
+            documentId: document.id,
+            status: 'DONE',
+            signedPdfUrl: { not: null },
+            createdAt: { gte: version.createdAt },
+          },
           orderBy: { updatedAt: 'desc' },
           select: { signedPdfUrl: true },
         });

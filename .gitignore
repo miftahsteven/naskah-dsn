@@ -12,3 +12,4 @@ uploads/
 /scratch
 # Status addon Tilaka (diatur admin saat runtime)
 data/tilaka-config.json
+data/tilaka-config.json.*.tmp

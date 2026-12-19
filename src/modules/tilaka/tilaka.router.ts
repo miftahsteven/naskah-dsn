@@ -5,7 +5,15 @@ import fs from 'fs';
 import path from 'path';
 import { prisma } from '../../lib/prisma.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
-import { getTilakaConfig, requireTilakaEnabled, resolveSigningMode, saveTilakaConfig } from './tilaka-config.js';
+import {
+  TILAKA_QR_MODELS,
+  getTilakaConfig,
+  getTilakaQrModel,
+  requireTilakaEnabled,
+  resolveSigningMode,
+  saveTilakaConfig,
+} from './tilaka-config.js';
+import { recordAuditLog } from '../audit/audit.router.js';
 import type { AuthRequest } from '../../middleware/auth.js';
 import { AuthService } from '../auth/auth.service.js';
 import { PushService } from '../../lib/push.js';
@@ -34,7 +42,12 @@ import {
   uploadPdfToTilakaLite,
   verifyCallbackValidationToken,
 } from './tilaka.service.js';
-import { prepareDocumentForTilakaSigning } from './tilaka-pdf.helper.js';
+import {
+  TilakaSigningError,
+  buildTilakaRequestId,
+  prepareDocumentForTilakaSigning,
+  resolveDocumentQrModel,
+} from './tilaka-pdf.helper.js';
 import { TILAKA_SNK_TEXT, TILAKA_SNK_VERSION } from './consent/snk-com-07-019-v2.0-id.js';
 
 const router = Router();
@@ -232,20 +245,52 @@ router.put(
   '/config',
   authenticate,
   authorize(['SUPER_ADMIN', 'ORG_ADMIN']),
-  (req: AuthRequest, res: Response) => {
-    const { enabled } = req.body || {};
-    if (typeof enabled !== 'boolean') {
-      return res.status(400).json({ status: 'error', message: 'Field "enabled" (boolean) wajib diisi.' });
+  async (req: AuthRequest, res: Response) => {
+    const { enabled, qrModel } = req.body || {};
+    if (enabled !== undefined && typeof enabled !== 'boolean') {
+      return res.status(400).json({ status: 'error', message: 'Field "enabled" harus boolean.' });
     }
-    const updated = saveTilakaConfig(enabled, req.user?.email || req.user?.fullName || req.user?.id);
-    console.log(`[Tilaka Config] Addon Tilaka ${enabled ? 'DIAKTIFKAN' : 'DINONAKTIFKAN'} oleh ${updated.updatedBy}`);
-    res.json({
-      status: 'success',
-      message: enabled
-        ? 'Tanda tangan elektronik Tilaka diaktifkan. Penandatangan akan memakai sertifikat Tilaka.'
-        : 'Tanda tangan elektronik Tilaka dinonaktifkan. Penandatangan kembali memakai QR Code internal DSN-MUI.',
-      data: updated,
-    });
+    if (qrModel !== undefined && !TILAKA_QR_MODELS.includes(qrModel)) {
+      return res.status(400).json({ status: 'error', message: 'Field "qrModel" harus DSNMUI atau TILAKA.' });
+    }
+    if (enabled === undefined && qrModel === undefined) {
+      return res.status(400).json({ status: 'error', message: 'Kirim "enabled" dan/atau "qrModel".' });
+    }
+    const before = getTilakaConfig();
+    const updated = saveTilakaConfig({ enabled, qrModel }, req.user?.email || req.user?.fullName || req.user?.id);
+    console.log(
+      `[Tilaka Config] enabled ${before.enabled}→${updated.enabled}, qrModel ${before.qrModel}→${updated.qrModel} oleh ${updated.updatedBy}`
+    );
+    if (req.user?.id && req.user.organizationId) {
+      await recordAuditLog({
+        userId: req.user.id,
+        organizationId: req.user.organizationId,
+        action: 'TILAKA_CONFIG_UPDATE',
+        resource: 'TILAKA',
+        details: {
+          before: { enabled: before.enabled, qrModel: before.qrModel },
+          after: { enabled: updated.enabled, qrModel: updated.qrModel },
+        },
+        ...(req.ip ? { ip: req.ip } : {}),
+        ...(req.get('user-agent') ? { userAgent: req.get('user-agent')! } : {}),
+      });
+    }
+    const parts: string[] = [];
+    if (enabled !== undefined) {
+      parts.push(
+        enabled
+          ? 'Tanda tangan elektronik Tilaka diaktifkan.'
+          : 'Tanda tangan elektronik Tilaka dinonaktifkan. Penandatangan kembali memakai QR Code internal DSN-MUI.'
+      );
+    }
+    if (qrModel !== undefined) {
+      parts.push(
+        updated.qrModel === 'TILAKA'
+          ? 'Model QR: QR Tilaka di slot QR DSN-MUI.'
+          : 'Model QR: QR DSN-MUI (default), tanda tangan Tilaka tak terlihat.'
+      );
+    }
+    res.json({ status: 'success', message: parts.join(' '), data: updated });
   }
 );
 
@@ -257,7 +302,9 @@ router.get('/sign/mode/:documentId', authenticate, async (req: AuthRequest, res:
     const step = stepId
       ? await prisma.documentWorkflowStep.findUnique({ where: { id: stepId }, select: { roleId: true } })
       : null;
-    res.json({ status: 'success', data: await resolveSigningMode(documentId, step) });
+    const mode = await resolveSigningMode(documentId, step);
+    const qrModel = await resolveDocumentQrModel(documentId, getTilakaQrModel());
+    res.json({ status: 'success', data: { ...mode, qrModel } });
   } catch (err: any) {
     res.status(500).json({ status: 'error', message: err.message || 'Gagal membaca mode tanda tangan' });
   }
@@ -731,7 +778,15 @@ router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: Au
 
     // 1. Prepare PDF & Amanah QR Code (signature_image)
     const baseUrl = `${req.protocol}://${req.get('host')}`;
-    const prepared = await prepareDocumentForTilakaSigning(documentId, user.id, baseUrl);
+    let prepared;
+    try {
+      prepared = await prepareDocumentForTilakaSigning(documentId, user.id, baseUrl, getTilakaQrModel());
+    } catch (e: any) {
+      if (e instanceof TilakaSigningError) {
+        return res.status(409).json({ status: 'error', code: e.code, message: e.message });
+      }
+      throw e;
+    }
 
     // 2. Upload PDF to Tilaka Lite (103.30.247.35:8088)
     const uploadRes = await uploadPdfToTilakaLite(prepared.pdfBuffer, prepared.originalFilename);
@@ -751,7 +806,13 @@ router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: Au
         message: 'Email akun Anda kosong. Email wajib untuk permintaan tanda tangan Tilaka.',
       });
     }
-    const requestId = `amn-${crypto.randomUUID().replace(/-/g, '').slice(0, 32)}`;
+    // Model QR tersimpan di request_id (amn-d- = QR DSN-MUI, amn-t- = QR Tilaka).
+    const requestId = buildTilakaRequestId(prepared.qrModel);
+    console.log(
+      `[Tilaka] requestsign ${requestId} model=${prepared.qrModel} hal=${prepared.placement.pageNumber} ` +
+        `x=${prepared.placement.coordinateX} y=${prepared.placement.coordinateY} ` +
+        `${prepared.placement.width}x${prepared.placement.height}pt`
+    );
     const reqSignRes = await requestSignTilakaLite({
       request_id: requestId,
       signatures: [
@@ -823,6 +884,7 @@ router.post('/sign/initiate', authenticate, requireTilakaEnabled, async (req: Au
         requestId,
         authUrl,
         tilakaFilename: uploadRes.filename,
+        qrModel: prepared.qrModel,
       },
     });
   } catch (err: any) {
