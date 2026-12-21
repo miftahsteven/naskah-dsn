@@ -425,15 +425,17 @@ async function buildBasePdf(documentId: string, baseUrl: string, qrModel: Tilaka
 }
 
 /**
- * Koordinat vis* untuk Tilaka. Konfirmasi Tilaka (21-12-2026): titik nol kiri-atas, satuan point.
- * LL = sudut kiri-bawah kotak, UR = kanan-atas, keduanya diukur dari tepi atas halaman.
- * TILAKA_EMETERAI_Y_ORIGIN=bottom membalik sumbu Y bila hasil uji menunjukkan sebaliknya.
+ * Koordinat vis* untuk Tilaka, satuan point. Walau Tilaka menjawab "kiri-atas", hasil stamping
+ * nyata menunjukkan titik nol KIRI-BAWAH: LL = sudut kiri-bawah kotak, UR = kanan-atas, Y dari tepi bawah.
+ * TILAKA_EMETERAI_Y_ORIGIN=top mengembalikan perilaku lama bila penyelenggara mengubahnya.
  */
 function visCoordinates(p: SignaturePlacement, pageHeight: number) {
   const r = (n: number) => Math.round(n * 100) / 100;
   const top = p.coordinateY;
   const bottom = p.coordinateY + p.height;
-  const fromBottom = (process.env.TILAKA_EMETERAI_Y_ORIGIN || 'top').toLowerCase() === 'bottom';
+  // Terbukti pada stamping 21-12-2026: e-Meterai memakai titik nol KIRI-BAWAH (standar PDF),
+  // berbeda dengan e-sign (kiri-atas). Y dikirim 507–561 dari atas, meterai tampil 507–561 dari bawah.
+  const fromBottom = (process.env.TILAKA_EMETERAI_Y_ORIGIN || 'bottom').toLowerCase() !== 'top';
   return {
     visLLX: r(p.coordinateX),
     visLLY: r(fromBottom ? pageHeight - bottom : bottom),
