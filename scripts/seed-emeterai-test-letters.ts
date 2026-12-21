@@ -21,13 +21,16 @@
  *
  * Opsi:
  *   --signer "Miftahuddin"                     Nama lengkap akun penguji (harus tepat satu akun)
+ *   --sekretaris "Sekretaris Uji"              Akun penandatangan Sekretaris pada Invoice (wajib untuk Invoice;
+ *                                              harus bersertifikat Tilaka). Alur Invoice: Pemparaf → Approver →
+ *                                              Sekretaris (kanan hal. 1) → Ketua (kiri hal. 1 & hal. 2).
  *   --invoice "B-1163/DSN-MUI/XII/2026"        Nomor surat Invoice sumber
  *   --kwitansi "U-1163/Keu-567DSN-MUI/XII/2026" Nomor surat Kwitansi sumber
  *   --preview-dir <folder>                     (pratinjau) simpan HTML surat uji untuk diperiksa
  *
  * Jaminan keamanan:
  * - Skrip ini TIDAK membuat notifikasi, push, email, maupun undangan. Pembuat surat dan semua langkah
- *   alur = akun penguji, sehingga notifikasi otomatis dari alur juga hanya ke akun penguji.
+ *   alur = akun penguji (dan Sekretaris uji pada Invoice), sehingga notifikasi otomatis hanya ke akun uji.
  * - Surat sumber hanya dibaca. Nomor surat berawalan "UJI-METERAI-" dan tanggal dibuat dicatat di
  *   tahun sebelumnya agar penomoran resmi tidak terganggu.
  * - --remove hanya menyentuh surat bernomor "UJI-METERAI-…" (termasuk data e-Meterai & tanda tangan Tilaka).
@@ -48,6 +51,7 @@ const opt = (f: string, d: string) => {
 const APPLY = has('--apply');
 const REMOVE = has('--remove');
 const SIGNER_NAME = opt('--signer', 'Miftahuddin');
+const SEKRETARIS_NAME = opt('--sekretaris', 'Sekretaris Uji');
 const INVOICE_SOURCE = opt('--invoice', 'B-1163/DSN-MUI/XII/2026');
 const KWITANSI_SOURCE = opt('--kwitansi', 'U-1163/Keu-567DSN-MUI/XII/2026');
 const PREVIEW_DIR = opt('--preview-dir', '');
@@ -175,7 +179,7 @@ function replaceShown(html: string, oldVal: string, newVal: string): string {
   return html.replace(new RegExp(`>(\\s*)${escapeRe(oldVal)}(\\s*)<`, 'g'), `>$1${newVal}$2<`);
 }
 
-type Step = { role: 'PEMPARAF' | 'APPROVER' | 'PENANDATANGAN'; status: 'PENDING' | 'WAITING' };
+type Step = { role: 'PEMPARAF' | 'APPROVER' | 'PENANDATANGAN'; status: 'PENDING' | 'WAITING'; sekretaris?: boolean };
 
 async function seed() {
   const signers = await prisma.user.findMany({
@@ -188,6 +192,19 @@ async function seed() {
   const signer = signers[0]!;
   log(`Penguji: ${signer.fullName} (Tilaka: ${signer.tilakaName || '-'}, status sertifikat ${signer.tilakaCertStatus ?? '-'})`);
   const newName = signer.fullName.toUpperCase();
+
+  // Invoice asli ditandatangani dua orang: Sekretaris (kanan hal. 1) lalu Ketua (kiri hal. 1 & hal. 2).
+  const sekretarisList = await prisma.user.findMany({
+    where: { fullName: SEKRETARIS_NAME, id: { not: signer.id } },
+    select: { id: true, fullName: true, tilakaCertStatus: true },
+  });
+  const sekretaris = sekretarisList.length === 1 ? sekretarisList[0]! : null;
+  if (!sekretaris) {
+    log(`Peringatan: akun Sekretaris uji "${SEKRETARIS_NAME}" ${sekretarisList.length ? 'lebih dari satu' : 'tidak ditemukan'}; surat uji Invoice dilewati. Pakai --sekretaris "<nama lengkap>".`);
+  } else {
+    log(`Sekretaris uji: ${sekretaris.fullName} (status sertifikat Tilaka ${sekretaris.tilakaCertStatus ?? '-'})`);
+    if (sekretaris.tilakaCertStatus !== 3) log('  Peringatan: sertifikat Tilaka Sekretaris uji belum aktif; ia belum bisa menandatangani.');
+  }
 
   const invoice = await readSource(INVOICE_SOURCE);
   const kwitansi = await readSource(KWITANSI_SOURCE);
@@ -212,10 +229,11 @@ async function seed() {
       code: 'INVOICE',
       src: invoice,
       kind: 'INVOICE',
-      title: '[UJI COBA E-METERAI] Invoice - Pemparaf, Approver, Penandatangan - jangan dikirim',
+      title: '[UJI COBA E-METERAI] Invoice - Pemparaf, Approver, Sekretaris, Ketua - jangan dikirim',
       steps: [
         { role: 'PEMPARAF', status: 'PENDING' },
         { role: 'APPROVER', status: 'WAITING' },
+        { role: 'PENANDATANGAN', status: 'WAITING', sekretaris: true },
         { role: 'PENANDATANGAN', status: 'WAITING' },
       ],
     },
@@ -239,6 +257,8 @@ async function seed() {
   ];
 
   for (const v of variants) {
+    if (v.kind === 'INVOICE' && !sekretaris) continue;
+    const uid = (s: Step) => (s.sekretaris && sekretaris ? sekretaris.id : signer.id);
     const documentNumber = `${PREFIX}${v.code}/DSN-MUI/${roman}/${now.getFullYear()}`;
     const exists = await prisma.document.findUnique({ where: { documentNumber }, select: { id: true } });
     if (exists) {
@@ -267,6 +287,10 @@ async function seed() {
       amountShown = String(tv.nominalTotal || tv.nominalBruto || '?');
     }
 
+    if (v.kind === 'INVOICE' && sekretaris && typeof tv.namaSekretaris === 'string' && tv.namaSekretaris.trim()) {
+      html = html.replace(new RegExp(escapeRe(tv.namaSekretaris), 'gi'), sekretaris.fullName.toUpperCase());
+    }
+
     if (v.kind === 'INVOICE') {
       // Surat sumber dibuat saat jabatan terbawa dari template SK ("Wakil Ketua," / "Wakil Sekretaris,").
       html = html.replace(/>(\s*)Wakil Ketua,?(\s*)</g, '>$1Ketua,$2<').replace(/>(\s*)Wakil Sekretaris,*(\s*)</g, '>$1Sekretaris,$2<');
@@ -284,15 +308,18 @@ async function seed() {
       meta.templateVariables.jabatanKetua = 'Ketua,';
       meta.templateVariables.jabatanSekretaris = 'Sekretaris,';
       meta.templateVariables.jabatanPenandatanganInvoice = 'Ketua,';
+      meta.templateVariables.namaKetua = newName;
+      meta.templateVariables.namaPenandatanganInvoice = newName;
+      if (sekretaris) meta.templateVariables.namaSekretaris = sekretaris.fullName.toUpperCase();
     }
     if (v.amount) {
       meta.templateVariables[v.amount.key] = v.amount.value;
       if (meta.templateVariables.terbilang) meta.templateVariables.terbilang = v.amount.terbilang;
     }
-    meta.steps = v.steps.map((s) => ({ userId: signer.id, role: s.role }));
+    meta.steps = v.steps.map((s) => ({ userId: uid(s), role: s.role }));
     meta.pemparafList = v.steps.some((s) => s.role === 'PEMPARAF') ? [{ userId: signer.id }] : [];
     meta.approverList = v.steps.some((s) => s.role === 'APPROVER') ? [{ userId: signer.id }] : [];
-    meta.penandatanganList = [{ userId: signer.id }];
+    meta.penandatanganList = v.steps.filter((s) => s.role === 'PENANDATANGAN').map((s) => ({ userId: uid(s) }));
     meta.useTilakaSign = true;
     meta.documentNumber = documentNumber;
     meta.ujiCobaEmeterai = true;
@@ -358,7 +385,7 @@ async function seed() {
             status: 'ACTIVE',
             currentStep: 1,
             steps: {
-              create: v.steps.map((s, i) => ({ stepNumber: i + 1, roleId: s.role, userId: signer.id, status: s.status })),
+              create: v.steps.map((s, i) => ({ stepNumber: i + 1, roleId: s.role, userId: uid(s), status: s.status })),
             },
           },
         }),
