@@ -345,7 +345,7 @@ async function buildBasePdf(documentId: string, baseUrl: string, qrModel: Tilaka
   // Tanda tangan yang sudah ada, dihimpun seperti unduhan surat (signatures + langkah APPROVED).
   const existingSigs: any[] = [...doc.signatures];
   for (const st of steps) {
-    if (st.status === 'APPROVED' && st.userId && !existingSigs.some((s) => s.userId === st.userId)) {
+    if (st.status === 'APPROVED' && st.userId && isSignerStep(st) && !existingSigs.some((s) => s.userId === st.userId)) {
       existingSigs.push({ id: st.id, documentId, userId: st.userId, signedAt: st.actionedAt || st.updatedAt, user: st.user });
     }
   }

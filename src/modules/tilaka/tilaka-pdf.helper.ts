@@ -568,7 +568,7 @@ export async function prepareDocumentForTilakaSigning(
   const existingSigs: any[] = [...doc.signatures];
   const steps = doc.workflowInstances.flatMap((wf) => wf.steps);
   for (const st of steps) {
-    if (st.status === 'APPROVED' && st.userId && !existingSigs.some((s) => s.userId === st.userId)) {
+    if (st.status === 'APPROVED' && st.userId && isSignerStep(st) && !existingSigs.some((s) => s.userId === st.userId)) {
       existingSigs.push({
         id: st.id,
         documentId,

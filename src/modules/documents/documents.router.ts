@@ -4382,7 +4382,8 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
         if (document.workflowInstances) {
           document.workflowInstances.forEach((wf: any) => {
             (wf.steps || []).forEach((st: any) => {
-              if (st.status === 'APPROVED' && st.userId) {
+              // Hanya penandatangan; pemparaf/approver tidak punya QR di surat (sama dengan /render).
+              if (st.status === 'APPROVED' && st.userId && (!st.roleId || st.roleId === 'PENANDATANGAN')) {
                 const exists = allSignatures.some((sig: any) => sig.userId === st.userId);
                 if (!exists) {
                   allSignatures.push({
@@ -5092,7 +5093,8 @@ export async function getDocumentPdfBuffer(
     if (document.workflowInstances) {
       document.workflowInstances.forEach((wf: any) => {
         (wf.steps || []).forEach((st: any) => {
-          if (st.status === 'APPROVED' && st.userId) {
+          // Hanya penandatangan; pemparaf/approver tidak punya QR di surat (sama dengan /render).
+          if (st.status === 'APPROVED' && st.userId && (!st.roleId || st.roleId === 'PENANDATANGAN')) {
             const exists = allSignatures.some((sig: any) => sig.userId === st.userId);
             if (!exists) {
               allSignatures.push({
