@@ -21,7 +21,7 @@
  *
  * Opsi:
  *   --signer "Miftahuddin"                     Nama lengkap akun penguji (harus tepat satu akun)
- *   --sekretaris "Sekretaris Uji"              Akun penandatangan Sekretaris pada Invoice (wajib untuk Invoice;
+ *   --sekretaris "Sekretaris Uji E-Materai"    Akun penandatangan Sekretaris pada Invoice (wajib untuk Invoice;
  *                                              harus bersertifikat Tilaka). Alur Invoice: Pemparaf → Approver →
  *                                              Sekretaris (kanan hal. 1) → Ketua (kiri hal. 1 & hal. 2).
  *   --invoice "B-1163/DSN-MUI/XII/2026"        Nomor surat Invoice sumber
@@ -51,7 +51,7 @@ const opt = (f: string, d: string) => {
 const APPLY = has('--apply');
 const REMOVE = has('--remove');
 const SIGNER_NAME = opt('--signer', 'Miftahuddin');
-const SEKRETARIS_NAME = opt('--sekretaris', 'Sekretaris Uji');
+const SEKRETARIS_NAME = opt('--sekretaris', 'Sekretaris Uji E-Materai');
 const INVOICE_SOURCE = opt('--invoice', 'B-1163/DSN-MUI/XII/2026');
 const KWITANSI_SOURCE = opt('--kwitansi', 'U-1163/Keu-567DSN-MUI/XII/2026');
 const PREVIEW_DIR = opt('--preview-dir', '');
