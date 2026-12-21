@@ -3079,7 +3079,7 @@ export const FULL_HTML_INVOICE = `<div style="font-family: Arial, sans-serif; fo
         <td style="width: 55%; vertical-align: top; padding: 0; text-align: right;">
           <div style="display: inline-block; text-align: left; font-family: Arial, sans-serif;">
             <div style="font-size: 9.5pt; font-weight: normal; text-transform: uppercase; line-height: 1.25; white-space: pre-line; margin-bottom: 6px;">{{headerTtd}}</div>
-            <div style="font-weight: bold; font-size: 10.5pt;">{{jabatanSekretaris}},</div>
+            <div style="font-weight: bold; font-size: 10.5pt;">{{jabatanSekretaris}}</div>
             <!-- QR_CODE_TTE_PLACEHOLDER -->
             <div style="height: 60px;"></div>
             <span style="font-size: 10.5pt; font-weight: bold; border-bottom: 1.5px solid #000; text-decoration: none; padding-bottom: 0px; line-height: 1.15; display: inline-block; white-space: nowrap;">{{namaSekretaris}}</span>
@@ -3169,14 +3169,17 @@ export const FULL_HTML_INVOICE = `<div style="font-family: Arial, sans-serif; fo
       <tr>
         <td style="width: 50%; vertical-align: top;"></td>
         <td style="width: 50%; vertical-align: top; text-align: right; padding-right: 10px;">
-          <div style="display: inline-block; text-align: center; min-width: 200px; position: relative;">
+          <div style="display: inline-block; text-align: center; min-width: 200px;">
+            <div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 4px;">{{jabatanPenandatanganInvoice}}</div>
+            <div style="position: relative;">
             <!-- E_METERAI_SLOT: kotak e-Meterai (posisi diukur otomatis saat pembubuhan) -->
-            <div class="emeterai-slot" style="position: absolute; right: 100%; top: 0; margin-right: 6px; width: 84px; height: 84px; box-sizing: border-box; border: 1px dashed #94a3b8; border-radius: 2px; color: #94a3b8; font-family: Arial, sans-serif; font-size: 7pt; line-height: 1.2; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px;"><span>{{labelMaterai}}</span></div>
+            <div class="emeterai-slot" style="position: absolute; right: 100%; bottom: 0; margin-right: 6px; width: 76px; height: 76px; box-sizing: border-box; border: 1px dashed #94a3b8; border-radius: 2px; color: #94a3b8; font-family: Arial, sans-serif; font-size: 7pt; line-height: 1.2; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px;"><span>{{labelMaterai}}</span></div>
             <!-- QR_CODE_TTE_PLACEHOLDER -->
             <div style="height: 45px;"></div>
             <span style="font-size: 10.5pt; font-weight: bold; border-bottom: 1.5px solid #000; text-decoration: none; padding-bottom: 0px; line-height: 1.15; display: inline-block; white-space: nowrap;">
               {{namaPenandatanganInvoice}}
             </span>
+            </div>
           </div>
         </td>
       </tr>
@@ -3201,9 +3204,9 @@ export const FULL_VARS_INVOICE = [
   { key: 'isiSurat', label: 'Isi Surat Pengantar Invoice (Halaman 1)', type: 'wysiwyg', required: true, defaultValue: DEFAULT_ISI_SURAT_INVOICE },
   { key: 'salamPenutup', label: 'Salam Penutup', type: 'text', required: true, placeholder: 'Wassalamu’alaikum Warahmatullah Wabarakatuh.', defaultValue: 'Wassalamu’alaikum Warahmatullah Wabarakatuh.' },
   { key: 'headerTtd', label: 'Header Tanda Tangan', type: 'textarea', required: true, placeholder: 'BADAN PENGURUS\nDEWAN SYARIAH NASIONAL-\nMAJELIS ULAMA INDONESIA', defaultValue: 'BADAN PENGURUS\nDEWAN SYARIAH NASIONAL-\nMAJELIS ULAMA INDONESIA' },
-  { key: 'jabatanKetua', label: 'Jabatan Penandatangan Kiri (Halaman 1)', type: 'text', required: true, placeholder: 'Ketua', defaultValue: 'Ketua' },
+  { key: 'jabatanKetua', label: 'Jabatan Penandatangan Kiri (Halaman 1)', type: 'text', required: true, placeholder: 'Ketua,', defaultValue: 'Ketua,' },
   { key: 'namaKetua', label: 'Nama Penandatangan Kiri (Halaman 1)', type: 'text', required: true, placeholder: 'K.H. M. CHOLIL NAFIS, LC., PH.D.', defaultValue: 'K.H. M. CHOLIL NAFIS, LC., PH.D.' },
-  { key: 'jabatanSekretaris', label: 'Jabatan Penandatangan Kanan (Halaman 1)', type: 'text', required: true, placeholder: 'Sekretaris', defaultValue: 'Sekretaris' },
+  { key: 'jabatanSekretaris', label: 'Jabatan Penandatangan Kanan (Halaman 1)', type: 'text', required: true, placeholder: 'Sekretaris,', defaultValue: 'Sekretaris,' },
   { key: 'namaSekretaris', label: 'Nama Penandatangan Kanan (Halaman 1)', type: 'text', required: true, placeholder: 'DR. H. AMIRSYAH TAMBUNAN, M.A.', defaultValue: 'DR. H. AMIRSYAH TAMBUNAN, M.A.' },
   { key: 'tembusanInvoice', label: 'Tembusan (Halaman 2)', type: 'textarea', required: false, placeholder: 'Kepada Yth. Direktur Pembiayaan Syariah, Direktorat Jenderal Pengelolaan Pembiayaan dan Risiko, Kementerian Keuangan RI', defaultValue: 'Kepada Yth. Direktur Pembiayaan Syariah, Direktorat Jenderal Pengelolaan Pembiayaan dan Risiko, Kementerian Keuangan RI' },
   { key: 'nomorInvoice', label: 'Nomor Invoice (Kotak Kanan Atas Halaman 2)', type: 'text', required: true, placeholder: '024/DSN-MUI/X/2026', defaultValue: '024/DSN-MUI/X/2026' },
@@ -3219,6 +3222,7 @@ export const FULL_VARS_INVOICE = [
   { key: 'informasiRekening', label: 'Informasi Rekening Pembayaran', type: 'wysiwyg', required: true, defaultValue: DEFAULT_INFORMASI_REKENING_INVOICE },
   { key: 'npwpMui', label: 'NPWP MUI', type: 'text', required: true, placeholder: '01.334.448.6-071.000', defaultValue: '01.334.448.6-071.000' },
   { key: 'labelMaterai', label: 'Label Kotak Materai', type: 'text', required: false, placeholder: 'Materai 10.000', defaultValue: 'Materai 10.000' },
+  { key: 'jabatanPenandatanganInvoice', label: 'Jabatan Penandatangan Invoice (Halaman 2)', type: 'text', required: true, placeholder: 'Ketua,', defaultValue: 'Ketua,' },
   { key: 'namaPenandatanganInvoice', label: 'Nama Penandatangan Invoice (Halaman 2)', type: 'text', required: true, placeholder: 'K.H. M. CHOLIL NAFIS, LC., PH.D.', defaultValue: 'K.H. M. CHOLIL NAFIS, LC., PH.D.' },
 ];
 
@@ -3345,7 +3349,7 @@ export const FULL_VARS_TAGIHAN_IURAN = [
   { key: 'paragrafPenutup', label: 'Paragraf Penutup', type: 'textarea', required: true, placeholder: 'Demikianlah, atas perhatian dan kerjasama...', defaultValue: 'Demikianlah, atas perhatian dan kerjasama Saudara, kami ucapkan terima kasih.' },
   { key: 'salamPenutup', label: 'Salam Penutup', type: 'text', required: true, placeholder: 'Wassalamu’alaikum Warahmatullah Wabarakatuh', defaultValue: 'Wassalamu’alaikum Warahmatullah Wabarakatuh' },
   { key: 'headerTtd', label: 'Header Tanda Tangan', type: 'textarea', required: true, placeholder: 'BADAN PENGURUS\nDEWAN SYARIAH NASIONAL-\nMAJELIS ULAMA INDONESIA', defaultValue: 'BADAN PENGURUS\nDEWAN SYARIAH NASIONAL-\nMAJELIS ULAMA INDONESIA' },
-  { key: 'jabatanKetua', label: 'Jabatan Penandatangan Kiri', type: 'text', required: true, placeholder: 'Ketua', defaultValue: 'Ketua' },
+  { key: 'jabatanKetua', label: 'Jabatan Penandatangan Kiri', type: 'text', required: true, placeholder: 'Ketua,', defaultValue: 'Ketua,' },
   { key: 'namaKetua', label: 'Nama Penandatangan Kiri', type: 'text', required: true, placeholder: 'K.H. M. CHOLIL NAFIS, LC., PH.D.', defaultValue: 'K.H. M. CHOLIL NAFIS, LC., PH.D.' },
   { key: 'jabatanSekretaris', label: 'Jabatan Penandatangan Kanan', type: 'text', required: true, placeholder: 'Sekretaris,', defaultValue: 'Sekretaris,' },
   { key: 'namaSekretaris', label: 'Nama Penandatangan Kanan', type: 'text', required: true, placeholder: 'DR. H. AMIRSYAH TAMBUNAN, M.A.', defaultValue: 'DR. H. AMIRSYAH TAMBUNAN, M.A.' },

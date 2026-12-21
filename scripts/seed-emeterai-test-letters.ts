@@ -140,16 +140,19 @@ async function readSource(documentNumber: string) {
 function injectSlot(html: string, kind: 'INVOICE' | 'KWITANSI'): { html: string; ok: boolean } {
   if (html.includes('class="emeterai-slot"')) return { html, ok: true };
   if (kind === 'INVOICE') {
+    // Sama dengan template terbaru: jabatan "Ketua," di atas QR halaman 2, kotak meterai sejajar bawah nama.
     const re =
-      /<div style="display: inline-block; text-align: center; min-width: 200px;">\s*<div style="border: 1px solid #ef4444;[^"]*">\s*([\s\S]*?)\s*<\/div>/;
+      /<div style="display: inline-block; text-align: center; min-width: 200px;">\s*<div style="border: 1px solid #ef4444;[^"]*">\s*([\s\S]*?)\s*<\/div>([\s\S]*?<\/span>)(\s*<\/div>)/;
     if (!re.test(html)) return { html, ok: false };
     return {
       ok: true,
       html: html.replace(
         re,
-        (_m, label: string) =>
-          `<div style="display: inline-block; text-align: center; min-width: 200px; position: relative;">\n` +
-          `<div class="emeterai-slot" style="position: absolute; right: 100%; top: 0; margin-right: 6px; ${SLOT_STYLE}"><span>${label.trim() || 'e-Meterai'}</span></div>`
+        (_m, label: string, rest: string, close: string) =>
+          `<div style="display: inline-block; text-align: center; min-width: 200px;">\n` +
+          `<div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 4px;">Ketua,</div>\n<div style="position: relative;">\n` +
+          `<div class="emeterai-slot" style="position: absolute; right: 100%; bottom: 0; margin-right: 6px; ${KW_SLOT_STYLE}"><span>${label.trim() || 'e-Meterai'}</span></div>` +
+          `${rest}\n</div>${close}`
       ),
     };
   }
@@ -264,12 +267,24 @@ async function seed() {
       amountShown = String(tv.nominalTotal || tv.nominalBruto || '?');
     }
 
+    if (v.kind === 'INVOICE') {
+      // Surat sumber dibuat saat jabatan terbawa dari template SK ("Wakil Ketua," / "Wakil Sekretaris,").
+      html = html.replace(/>(\s*)Wakil Ketua,?(\s*)</g, '>$1Ketua,$2<').replace(/>(\s*)Wakil Sekretaris,*(\s*)</g, '>$1Sekretaris,$2<');
+      tv.jabatanKetua = 'Ketua,';
+      tv.jabatanSekretaris = 'Sekretaris,';
+    }
+
     const slot = injectSlot(html, v.kind);
     html = slot.html;
     if (!slot.ok) log(`  Peringatan: kotak e-Meterai tidak dapat disisipkan pada ${v.code}; meterai akan memakai posisi cadangan (kiri QR).`);
 
     const meta = JSON.parse(html.match(METADATA_RE)![2]!);
     meta.templateVariables = { ...(meta.templateVariables || {}) };
+    if (v.kind === 'INVOICE') {
+      meta.templateVariables.jabatanKetua = 'Ketua,';
+      meta.templateVariables.jabatanSekretaris = 'Sekretaris,';
+      meta.templateVariables.jabatanPenandatanganInvoice = 'Ketua,';
+    }
     if (v.amount) {
       meta.templateVariables[v.amount.key] = v.amount.value;
       if (meta.templateVariables.terbilang) meta.templateVariables.terbilang = v.amount.terbilang;
