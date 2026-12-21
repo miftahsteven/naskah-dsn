@@ -103,7 +103,7 @@ async function composeQrWithDsnLogo(qrDataUrl: string): Promise<string> {
   }
 }
 
-function resolveUploadFile(fileUrl: string): string | null {
+export function resolveUploadFile(fileUrl: string): string | null {
   if (!fileUrl) return null;
   const cleanPath = fileUrl.replace(/^\/+/, '');
   const relPathWithoutUploads = cleanPath.replace(/^uploads\/+/, '');
@@ -167,16 +167,16 @@ function pngChunk(type: string, data: Buffer): Buffer {
   crc.writeUInt32BE(crc32(td));
   return Buffer.concat([len, td, crc]);
 }
-/** PNG putih polos MARKER_PX × MARKER_PX (tanpa dependensi tambahan). */
-function whiteMarkerPngDataUrl(): string {
+/** PNG putih polos px × px (tanpa dependensi tambahan); ukuran unik = penanda yang dicari di PDF. */
+export function whiteMarkerPngDataUrl(px: number = MARKER_PX): string {
   const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(MARKER_PX, 0);
-  ihdr.writeUInt32BE(MARKER_PX, 4);
+  ihdr.writeUInt32BE(px, 0);
+  ihdr.writeUInt32BE(px, 4);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 2; // RGB
-  const row = Buffer.alloc(1 + MARKER_PX * 3, 0xff);
+  const row = Buffer.alloc(1 + px * 3, 0xff);
   row[0] = 0; // filter: none
-  const raw = Buffer.concat(Array.from({ length: MARKER_PX }, () => row));
+  const raw = Buffer.concat(Array.from({ length: px }, () => row));
   const png = Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     pngChunk('IHDR', ihdr),
@@ -274,7 +274,7 @@ function streamText(stream: any): string {
 }
 
 /** Cari semua kotak gambar penanda (MARKER_PX × MARKER_PX) di PDF, dalam koordinat PDF (kiri-bawah). */
-async function findMarkerBoxes(pdfBuffer: Buffer) {
+export async function findMarkerBoxes(pdfBuffer: Buffer, markerPx: number = MARKER_PX) {
   const pdf = await PDFDocument.load(pdfBuffer, { updateMetadata: false });
   const ctx = pdf.context;
   const hits: Array<{ page: number; x0: number; y0: number; x1: number; y1: number; pageHeight: number }> = [];
@@ -307,7 +307,7 @@ async function findMarkerBoxes(pdfBuffer: Buffer) {
           if (subtype === '/Image') {
             const w = dict.lookupMaybe(PDFName.of('Width'), PDFNumber)?.asNumber();
             const h = dict.lookupMaybe(PDFName.of('Height'), PDFNumber)?.asNumber();
-            if (w === MARKER_PX && h === MARKER_PX) {
+            if (w === markerPx && h === markerPx) {
               const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => [
                 u! * ctm[0] + v! * ctm[2] + ctm[4],
                 u! * ctm[1] + v! * ctm[3] + ctm[5],
@@ -440,10 +440,30 @@ export async function findCurrentTilakaSignedPdf(documentId: string) {
   });
 }
 
-/** Model QR yang berlaku untuk surat: terkunci oleh tanda tangan Tilaka pertama, selain itu pengaturan admin. */
+/** e-Meterai yang berhasil dibubuhkan pada versi surat terbaru (null bila tidak ada). */
+export async function findSuccessfulStamp(documentId: string) {
+  const latest = await prisma.documentVersion.findFirst({
+    where: { documentId },
+    orderBy: { versionNum: 'desc' },
+    select: { versionNum: true },
+  });
+  if (!latest) return null;
+  return prisma.tilakaStampRequest.findFirst({
+    where: { documentId, versionNum: latest.versionNum, status: 'SUCCESS', stampedPdfUrl: { not: null } },
+    orderBy: { updatedAt: 'desc' },
+  });
+}
+
+/**
+ * Model QR yang berlaku untuk surat: terkunci oleh tanda tangan Tilaka pertama atau oleh
+ * pembubuhan e-Meterai, selain itu pengaturan admin.
+ */
 export async function resolveDocumentQrModel(documentId: string, configured: TilakaQrModel): Promise<TilakaQrModel> {
   const prev = await findCurrentTilakaSignedPdf(documentId);
-  return prev ? qrModelFromRequestId(prev.requestId) : configured;
+  if (prev) return qrModelFromRequestId(prev.requestId);
+  const stamp = await findSuccessfulStamp(documentId);
+  if (stamp) return stamp.qrModel === 'TILAKA' ? 'TILAKA' : 'DSNMUI';
+  return configured;
 }
 
 /**
@@ -489,8 +509,25 @@ export async function prepareDocumentForTilakaSigning(
   // Penandatangan berikutnya menandatangani di atas PDF Tilaka sebelumnya (versi surat yang sama)
   // agar tanda tangan elektronik sebelumnya tetap sah. Model QR ikut PDF tersebut.
   const previous = await findCurrentTilakaSignedPdf(documentId);
-  const qrModel: TilakaQrModel = previous ? qrModelFromRequestId(previous.requestId) : configuredModel;
+  // Surat bermeterai: penandatangan pertama menandatangani PDF bermeterai (urutan wajib Tilaka:
+  // meterai dulu, baru tanda tangan). Model QR terkunci sejak meterai dibubuhkan.
+  const stamp = previous ? null : await findSuccessfulStamp(documentId);
+  const qrModel: TilakaQrModel = previous
+    ? qrModelFromRequestId(previous.requestId)
+    : stamp
+      ? (stamp.qrModel === 'TILAKA' ? 'TILAKA' : 'DSNMUI')
+      : configuredModel;
   let previousPdf: Buffer | null = null;
+  if (stamp?.stampedPdfUrl) {
+    const stampedPath = resolveUploadFile(stamp.stampedPdfUrl);
+    if (!stampedPath) {
+      throw new TilakaSigningError(
+        'TILAKA_PREVIOUS_PDF_MISSING',
+        'PDF bermeterai tidak ditemukan di server. Hubungi admin sebelum melanjutkan.'
+      );
+    }
+    previousPdf = fs.readFileSync(stampedPath);
+  }
   if (previous?.signedPdfUrl) {
     const signedPath = resolveUploadFile(previous.signedPdfUrl);
     if (!signedPath) {

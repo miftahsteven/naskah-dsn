@@ -2604,7 +2604,9 @@ export const FULL_HTML_KWITANSI = `<!DOCTYPE html>
         <div style="text-align: center; min-width: 95mm; max-width: 108mm; width: auto; display: flex; flex-direction: column; align-items: center;">
           <div style="font-family: Arial, sans-serif; font-size: 10pt; color: #111; margin-bottom: 2px; white-space: nowrap;">{{tempatDibuat}}, {{tanggalMasehi}}</div>
           <!-- QR Code Container -->
-          <div style="min-height: 52px; display: flex; align-items: center; justify-content: center; margin: 1px 0;">
+          <div style="min-height: 52px; display: flex; align-items: center; justify-content: center; margin: 1px 0; position: relative;">
+            <!-- E_METERAI_SLOT: kotak e-Meterai (posisi diukur otomatis saat pembubuhan) -->
+            <div class="emeterai-slot" style="position: absolute; right: calc(50% + 70px); bottom: 0; width: 76px; height: 76px; box-sizing: border-box; border: 1px dashed #94a3b8; border-radius: 2px; color: #94a3b8; font-family: Arial, sans-serif; font-size: 7pt; line-height: 1.2; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px;"><span>e-Meterai</span></div>
             <!-- QR_CODE_TTE_PLACEHOLDER -->
             <div style="height: 52px;"></div>
           </div>
@@ -3167,10 +3169,9 @@ export const FULL_HTML_INVOICE = `<div style="font-family: Arial, sans-serif; fo
       <tr>
         <td style="width: 50%; vertical-align: top;"></td>
         <td style="width: 50%; vertical-align: top; text-align: right; padding-right: 10px;">
-          <div style="display: inline-block; text-align: center; min-width: 200px;">
-            <div style="border: 1px solid #ef4444; color: #dc2626; font-size: 8.5pt; padding: 5px 12px; display: inline-block; margin-bottom: 8px; font-weight: 500; border-radius: 2px;">
-              {{labelMaterai}}
-            </div>
+          <div style="display: inline-block; text-align: center; min-width: 200px; position: relative;">
+            <!-- E_METERAI_SLOT: kotak e-Meterai (posisi diukur otomatis saat pembubuhan) -->
+            <div class="emeterai-slot" style="position: absolute; right: 100%; top: 0; margin-right: 6px; width: 84px; height: 84px; box-sizing: border-box; border: 1px dashed #94a3b8; border-radius: 2px; color: #94a3b8; font-family: Arial, sans-serif; font-size: 7pt; line-height: 1.2; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px;"><span>{{labelMaterai}}</span></div>
             <!-- QR_CODE_TTE_PLACEHOLDER -->
             <div style="height: 45px;"></div>
             <span style="font-size: 10.5pt; font-weight: bold; border-bottom: 1.5px solid #000; text-decoration: none; padding-bottom: 0px; line-height: 1.15; display: inline-block; white-space: nowrap;">

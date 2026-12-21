@@ -8,6 +8,7 @@ import { AuthService } from '../auth/auth.service.js';
 import { PushService } from '../../lib/push.js';
 import { sendNotification } from '../notifications/notifications.router.js';
 import { triggerQueueUpdate } from '../../lib/firebase.js';
+import { isContentLockedByEmeterai, isSignerGateClosed, notifyReadyForEmeterai } from '../tilaka/emeterai.js';
 
 const router = Router();
 
@@ -30,6 +31,9 @@ router.post('/submit', authenticate, async (req: AuthRequest, res: Response) => 
     const hasPemparaf = stepConfig.some((s: any) => s.role === 'PEMPARAF');
     const hasApprover = stepConfig.some((s: any) => s.role === 'APPROVER');
 
+    // e-Meterai: penandatangan ditahan sampai meterai dibubuhkan (surat tanpa pemparaf/approver).
+    const signerGateClosed = !hasPemparaf && !hasApprover && (await isSignerGateClosed(documentId));
+
     const stepsToCreate = stepConfig.map((s: any, idx: number) => {
       let initialStatus = 'WAITING';
       if (hasPemparaf) {
@@ -37,7 +41,7 @@ router.post('/submit', authenticate, async (req: AuthRequest, res: Response) => 
       } else if (hasApprover) {
         initialStatus = s.role === 'APPROVER' ? 'PENDING' : 'WAITING';
       } else {
-        initialStatus = idx === 0 ? 'PENDING' : 'WAITING';
+        initialStatus = idx === 0 && !signerGateClosed ? 'PENDING' : 'WAITING';
       }
 
       return {
@@ -65,6 +69,8 @@ router.post('/submit', authenticate, async (req: AuthRequest, res: Response) => 
       where: { id: documentId },
       data: { status: 'PENDING_APPROVAL' },
     });
+
+    if (signerGateClosed) notifyReadyForEmeterai(documentId).catch(() => {});
 
     // Notify all initial pending approvers/pemparaf
     const initialPending = stepsToCreate.filter((s: any) => s.status === 'PENDING');
@@ -393,6 +399,14 @@ router.post('/action', authenticate, async (req: AuthRequest, res: Response) => 
       return;
     }
 
+    if (action === 'REVISION' && (await isContentLockedByEmeterai(step.workflowInstance.documentId))) {
+      return res.status(409).json({
+        status: 'error',
+        code: 'EMETERAI_LOCKED',
+        message: 'Surat sudah dibubuhi e-Meterai sehingga isinya tidak dapat direvisi. Gunakan Tolak bila surat harus dibuat ulang.',
+      });
+    }
+
     if (action === 'REVISION') {
       await prisma.$transaction([
         prisma.documentWorkflowStep.update({
@@ -549,6 +563,9 @@ router.post('/action', authenticate, async (req: AuthRequest, res: Response) => 
                 }).catch(() => {});
               }
             }
+          } else if (await isSignerGateClosed(step.workflowInstance.documentId)) {
+            // e-Meterai: tahan penandatangan sampai meterai dibubuhkan.
+            notifyReadyForEmeterai(step.workflowInstance.documentId).catch(() => {});
           } else {
             // No Approver, unlock first Penandatangan
             const nextSigner = await prisma.documentWorkflowStep.findFirst({
@@ -588,7 +605,10 @@ router.post('/action', authenticate, async (req: AuthRequest, res: Response) => 
           }
         });
 
-        if (unapprovedApprover === 0) {
+        if (unapprovedApprover === 0 && (await isSignerGateClosed(step.workflowInstance.documentId))) {
+          // e-Meterai: tahan penandatangan sampai meterai dibubuhkan.
+          notifyReadyForEmeterai(step.workflowInstance.documentId).catch(() => {});
+        } else if (unapprovedApprover === 0) {
           // All Approvers complete! Unlock first Penandatangan
           const nextSigner = await prisma.documentWorkflowStep.findFirst({
             where: {
@@ -765,6 +785,14 @@ router.put('/document/:id', authenticate, async (req: AuthRequest, res: Response
       return res.status(403).json({ status: 'error', message: 'Anda tidak memiliki hak akses untuk mengubah workflow dokumen ini.' });
     }
 
+    if (await isContentLockedByEmeterai(String(id))) {
+      return res.status(409).json({
+        status: 'error',
+        code: 'EMETERAI_LOCKED',
+        message: 'Surat sudah dibubuhi e-Meterai; alur penandatangan tidak dapat diubah.',
+      });
+    }
+
     // Fetch current workflow steps
     const currentSteps = await prisma.documentWorkflowStep.findMany({
       where: { workflowInstanceId: workflowInstance.id },
@@ -789,6 +817,9 @@ router.put('/document/:id', authenticate, async (req: AuthRequest, res: Response
     const isRevisionState = doc.status === 'REVISION';
     const activeStepStatus = isRevisionState ? 'REVISION' : 'PENDING';
 
+    const unapprovedRoles = currentSteps.filter((st) => st.status !== 'APPROVED').map((st) => st.roleId);
+    const signerGateClosed = await isSignerGateClosed(String(id));
+
     const updatedWorkflow = await prisma.$transaction(async (tx) => {
       // 1. Delete all unapproved steps
       await tx.documentWorkflowStep.deleteMany({
@@ -798,14 +829,17 @@ router.put('/document/:id', authenticate, async (req: AuthRequest, res: Response
         }
       });
 
-      // 2. Re-create unapproved steps
+      // 2. Re-create unapproved steps (peran dipertahankan per posisi; klien hanya mengirim userId)
       const newStepsData = stepConfig.slice(approvedSteps.length).map((s: any, idx: number) => {
         const stepNum = approvedSteps.length + idx + 1;
+        const roleId = s.role || unapprovedRoles[idx] || null;
+        const holdForMeterai = idx === 0 && signerGateClosed && (!roleId || roleId === 'PENANDATANGAN');
         return {
           workflowInstanceId: workflowInstance.id,
           stepNumber: stepNum,
           userId: s.userId,
-          status: idx === 0 ? activeStepStatus : 'WAITING',
+          roleId,
+          status: idx === 0 && !holdForMeterai ? activeStepStatus : 'WAITING',
         };
       });
 

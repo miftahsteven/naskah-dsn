@@ -14,6 +14,18 @@ import {
   saveTilakaConfig,
 } from './tilaka-config.js';
 import { recordAuditLog } from '../audit/audit.router.js';
+import {
+  EmeteraiError,
+  activateFirstWaitingSigner,
+  describeStampError,
+  getEmeteraiState,
+  isSignerGateClosed,
+  refreshStamp,
+  releaseStuckWorkflows,
+  skipEmeterai,
+  startStamping,
+} from './emeterai.js';
+import { getEmeteraiJenisDoc, getTilakaQuota } from './tilaka.service.js';
 import type { AuthRequest } from '../../middleware/auth.js';
 import { AuthService } from '../auth/auth.service.js';
 import { PushService } from '../../lib/push.js';
@@ -252,20 +264,23 @@ router.put(
   authenticate,
   authorize(['SUPER_ADMIN', 'ORG_ADMIN']),
   async (req: AuthRequest, res: Response) => {
-    const { enabled, qrModel } = req.body || {};
+    const { enabled, qrModel, emeteraiEnabled } = req.body || {};
     if (enabled !== undefined && typeof enabled !== 'boolean') {
       return res.status(400).json({ status: 'error', message: 'Field "enabled" harus boolean.' });
     }
     if (qrModel !== undefined && !TILAKA_QR_MODELS.includes(qrModel)) {
       return res.status(400).json({ status: 'error', message: 'Field "qrModel" harus DSNMUI atau TILAKA.' });
     }
-    if (enabled === undefined && qrModel === undefined) {
-      return res.status(400).json({ status: 'error', message: 'Kirim "enabled" dan/atau "qrModel".' });
+    if (emeteraiEnabled !== undefined && typeof emeteraiEnabled !== 'boolean') {
+      return res.status(400).json({ status: 'error', message: 'Field "emeteraiEnabled" harus boolean.' });
+    }
+    if (enabled === undefined && qrModel === undefined && emeteraiEnabled === undefined) {
+      return res.status(400).json({ status: 'error', message: 'Kirim "enabled", "qrModel", dan/atau "emeteraiEnabled".' });
     }
     const before = getTilakaConfig();
-    const updated = saveTilakaConfig({ enabled, qrModel }, req.user?.email || req.user?.fullName || req.user?.id);
+    const updated = saveTilakaConfig({ enabled, qrModel, emeteraiEnabled }, req.user?.email || req.user?.fullName || req.user?.id);
     console.log(
-      `[Tilaka Config] enabled ${before.enabled}→${updated.enabled}, qrModel ${before.qrModel}→${updated.qrModel} oleh ${updated.updatedBy}`
+      `[Tilaka Config] enabled ${before.enabled}→${updated.enabled}, qrModel ${before.qrModel}→${updated.qrModel}, emeterai ${before.emeteraiEnabled}→${updated.emeteraiEnabled} oleh ${updated.updatedBy}`
     );
     if (req.user?.id && req.user.organizationId) {
       await recordAuditLog({
@@ -274,8 +289,8 @@ router.put(
         action: 'TILAKA_CONFIG_UPDATE',
         resource: 'TILAKA',
         details: {
-          before: { enabled: before.enabled, qrModel: before.qrModel },
-          after: { enabled: updated.enabled, qrModel: updated.qrModel },
+          before: { enabled: before.enabled, qrModel: before.qrModel, emeteraiEnabled: before.emeteraiEnabled },
+          after: { enabled: updated.enabled, qrModel: updated.qrModel, emeteraiEnabled: updated.emeteraiEnabled },
         },
         ...(req.ip ? { ip: req.ip } : {}),
         ...(req.get('user-agent') ? { userAgent: req.get('user-agent')! } : {}),
@@ -295,6 +310,17 @@ router.put(
           ? 'Model QR: QR Tilaka di slot QR DSN-MUI.'
           : 'Model QR: QR DSN-MUI (default), tanda tangan Tilaka tak terlihat.'
       );
+    }
+    if (emeteraiEnabled !== undefined) {
+      parts.push(
+        updated.emeteraiEnabled
+          ? 'e-Meterai diaktifkan untuk surat Invoice & Kwitansi ber-Tilaka.'
+          : 'e-Meterai dinonaktifkan. Surat tidak lagi menunggu pembubuhan meterai.'
+      );
+    }
+    if (before.enabled !== updated.enabled || before.emeteraiEnabled !== updated.emeteraiEnabled) {
+      // Surat yang tertahan menunggu meterai dilepas bila meterai tidak lagi wajib.
+      releaseStuckWorkflows().catch((err) => console.warn('[e-Meterai] Gagal melepas surat tertahan:', err));
     }
     res.json({ status: 'success', message: parts.join(' '), data: updated });
   }
@@ -1092,6 +1118,142 @@ async function lastMonitoringSync() {
   });
   return log ? { at: log.createdAt, by: log.user?.fullName || null, result: log.newValue } : null;
 }
+
+// ── E-METERAI ─────────────────────────────────────────────────────────────────
+let jenisDocCache: { at: number; data: any[] } | null = null;
+
+router.get('/emeterai/jenisdoc', authenticate, async (_req: AuthRequest, res: Response) => {
+  try {
+    if (!jenisDocCache || Date.now() - jenisDocCache.at > 3600_000) {
+      const r = await getEmeteraiJenisDoc();
+      if (!r?.success || !Array.isArray(r.data)) {
+        return res.status(502).json({ status: 'error', message: r?.message || 'Daftar jenis dokumen e-Meterai tidak tersedia.' });
+      }
+      jenisDocCache = { at: Date.now(), data: r.data.map((d: any) => ({ id: d.id, kode: String(d.kode), nama: String(d.nama) })) };
+    }
+    res.json({ status: 'success', data: jenisDocCache.data });
+  } catch (err: any) {
+    res.status(502).json({ status: 'error', message: err?.message || 'Gagal memuat jenis dokumen e-Meterai.' });
+  }
+});
+
+router.get('/emeterai/quota', authenticate, authorize(MONITORING_ROLES), async (_req: AuthRequest, res: Response) => {
+  try {
+    res.json({ status: 'success', data: await getTilakaQuota() });
+  } catch (err: any) {
+    res.status(502).json({ status: 'error', message: err?.message || 'Gagal memuat kuota.' });
+  }
+});
+
+async function emeteraiStateResponse(documentId: string) {
+  let state = await getEmeteraiState(documentId);
+  if (state.phase === 'PROCESSING' && state.stamp) {
+    await refreshStamp(state.stamp.requestId).catch((err) =>
+      console.warn(`[e-Meterai] Cek status ${state.stamp?.requestId} gagal:`, err?.message || err)
+    );
+    state = await getEmeteraiState(documentId);
+  } else if (state.templateCode && ['NOT_REQUIRED', 'SKIPPED', 'SUCCESS'].includes(state.phase)) {
+    // Surat yang sempat tertahan (mis. addon dimatikan) dilanjutkan ke penandatangan.
+    if (!(await isSignerGateClosed(documentId))) await activateFirstWaitingSigner(documentId, 'RELEASE');
+  }
+  return {
+    ...state,
+    stamp: state.stamp ? { ...state.stamp, userMessage: state.stamp.errorMessage ? describeStampError(state.stamp.errorMessage) : null } : null,
+  };
+}
+
+async function canManageEmeterai(req: AuthRequest, documentId: string) {
+  if (['SUPER_ADMIN', 'ORG_ADMIN'].includes(req.user!.role)) return true;
+  const doc = await prisma.document.findUnique({ where: { id: documentId }, select: { creatorId: true } });
+  return doc?.creatorId === req.user!.id;
+}
+
+function sendEmeteraiError(res: Response, err: any) {
+  if (err instanceof EmeteraiError) {
+    return res.status(err.httpStatus).json({ status: 'error', code: err.code, message: err.message });
+  }
+  console.error('[e-Meterai] Error:', err);
+  return res.status(500).json({ status: 'error', code: 'EMETERAI_ERROR', message: err?.message || 'Terjadi kesalahan e-Meterai.' });
+}
+
+router.get('/emeterai/:documentId', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    const documentId = String(req.params.documentId);
+    const data = await emeteraiStateResponse(documentId);
+    res.json({ status: 'success', data: { ...data, canManage: await canManageEmeterai(req, documentId) } });
+  } catch (err) {
+    sendEmeteraiError(res, err);
+  }
+});
+
+router.post('/emeterai/:documentId/stamp', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    const documentId = String(req.params.documentId);
+    if (!(await canManageEmeterai(req, documentId))) {
+      return res.status(403).json({ status: 'error', message: 'Hanya pembuat surat atau admin yang dapat membubuhkan e-Meterai.' });
+    }
+    const { namaDoc, namaDocLabel } = req.body || {};
+    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const stamp = await startStamping({
+      documentId,
+      userId: req.user!.id,
+      baseUrl,
+      ...(typeof namaDoc === 'string' ? { namaDoc } : {}),
+      ...(typeof namaDocLabel === 'string' ? { namaDocLabel } : {}),
+    });
+    if (req.user?.organizationId) {
+      await recordAuditLog({
+        userId: req.user.id,
+        organizationId: req.user.organizationId,
+        action: 'EMETERAI_STAMP',
+        resource: 'DOCUMENT',
+        resourceId: documentId,
+        details: { requestId: stamp?.requestId, status: stamp?.status, namaDoc: stamp?.namaDoc, error: stamp?.errorMessage },
+        ...(req.ip ? { ip: req.ip } : {}),
+      }).catch(() => {});
+    }
+    const data = await emeteraiStateResponse(documentId);
+    if (stamp?.status === 'FAILED') {
+      return res.status(422).json({
+        status: 'error',
+        code: 'EMETERAI_FAILED',
+        message: describeStampError(stamp.errorMessage),
+        data,
+      });
+    }
+    res.json({ status: 'success', message: 'e-Meterai sedang dibubuhkan.', data });
+  } catch (err) {
+    sendEmeteraiError(res, err);
+  }
+});
+
+router.post(
+  '/emeterai/:documentId/skip',
+  authenticate,
+  authorize(['SUPER_ADMIN', 'ORG_ADMIN']),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const documentId = String(req.params.documentId);
+      const reason = String(req.body?.reason || '').trim();
+      if (!reason) return res.status(400).json({ status: 'error', message: 'Alasan wajib diisi.' });
+      await skipEmeterai(documentId, req.user!.id, reason);
+      if (req.user?.organizationId) {
+        await recordAuditLog({
+          userId: req.user.id,
+          organizationId: req.user.organizationId,
+          action: 'EMETERAI_SKIP',
+          resource: 'DOCUMENT',
+          resourceId: documentId,
+          details: { reason },
+          ...(req.ip ? { ip: req.ip } : {}),
+        }).catch(() => {});
+      }
+      res.json({ status: 'success', message: 'Surat dilanjutkan ke penandatangan tanpa e-Meterai.', data: await emeteraiStateResponse(documentId) });
+    } catch (err) {
+      sendEmeteraiError(res, err);
+    }
+  }
+);
 
 router.get('/monitoring', authenticate, authorize(MONITORING_ROLES), async (req: AuthRequest, res: Response) => {
   try {

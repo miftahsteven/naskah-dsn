@@ -433,6 +433,73 @@ export async function downloadSignedPdfBuffer(presignedUrl: string): Promise<Buf
   return buf;
 }
 
+// ── E-METERAI (PRD-10-002 e-Meterai Lite v1.0) ───────────────────────────────
+// Token & upload sama dengan e-sign. Meterai hanya bisa dibubuhkan pada PDF yang BELUM
+// bertanda tangan tersertifikasi (urutan wajib: meterai dulu, baru tanda tangan).
+// Koordinat vis* dalam point PDF, titik nol kiri-atas (konfirmasi Tilaka 21-12-2026).
+
+export interface TilakaStampingPayload {
+  request_id: string;
+  file_name: string;
+  /** Kode jenis dokumen dari /emeterai-jenisdoc (konfirmasi Tilaka: kirim kodenya saja). */
+  nama_doc: string;
+  /** YYYY-MM-DD */
+  tgl_doc: string;
+  location: string;
+  visLLX: number;
+  visLLY: number;
+  visURX: number;
+  visURY: number;
+  signature_page: number;
+  reason: string;
+}
+
+export async function getEmeteraiJenisDoc(): Promise<any> {
+  const token = await getTilakaAccessToken();
+  return requestJson(`${TILAKA_CONFIG.baseUrl}/emeterai-jenisdoc`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function requestEmeteraiStamping(payload: TilakaStampingPayload): Promise<any> {
+  return authedJsonPost(`${TILAKA_CONFIG.liteUrl}/api/v1/e-meterai/stamping`, payload);
+}
+
+export async function checkEmeteraiStampingStatus(requestId: string): Promise<any> {
+  return authedJsonPost(`${TILAKA_CONFIG.liteUrl}/api/v1/e-meterai/stamping/status`, {
+    request_id: requestId,
+  });
+}
+
+/**
+ * Sisa kuota (info Tilaka 21-12-2026): login dashboard channel lalu GET quota-all.
+ * Kredensial dashboard diisi admin di .env (TILAKA_DASHBOARD_EMAIL / TILAKA_DASHBOARD_PASSWORD).
+ * Format respons belum didokumentasikan; data mentah dikembalikan apa adanya.
+ */
+export async function getTilakaQuota(): Promise<{ configured: boolean; data?: any; message?: string }> {
+  const email = process.env.TILAKA_DASHBOARD_EMAIL || '';
+  const password = process.env.TILAKA_DASHBOARD_PASSWORD || '';
+  if (!email || !password) {
+    return { configured: false, message: 'TILAKA_DASHBOARD_EMAIL / TILAKA_DASHBOARD_PASSWORD belum diisi di .env backend' };
+  }
+  const login = await requestJson(`${TILAKA_CONFIG.baseUrl}/channel/dashboard/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const token =
+    login?.data?.access_token || login?.data?.token || login?.access_token || login?.token || login?.data?.accessToken;
+  if (!token) {
+    return { configured: true, message: `Login dashboard Tilaka gagal: ${login?.message || 'token tidak ditemukan'}` };
+  }
+  const data = await requestJson(`${TILAKA_CONFIG.baseUrl}/channel/dashboard/quota-all`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return { configured: true, data };
+}
+
 // ── WEBVIEW URL BUILDERS ─────────────────────────────────────────────────────
 
 export function buildRegisterWebviewUrl(requestId: string, redirectUrl: string): string {

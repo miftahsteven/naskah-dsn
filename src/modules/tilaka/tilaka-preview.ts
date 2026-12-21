@@ -99,7 +99,7 @@ function imagePixels(stream: PDFRawStream, comps: number): { w: number; h: numbe
 }
 
 /** Image XObject PDF (RGB/Gray + SMask) → PNG RGBA data URL. */
-function imageToPngDataUrl(stream: PDFRawStream): string | null {
+export function imageToPngDataUrl(stream: PDFRawStream): string | null {
   const cs = stream.dict.lookup(PDFName.of('ColorSpace'));
   const comps = cs instanceof PDFName && cs.asString() === '/DeviceGray' ? 1 : 3;
   const color = imagePixels(stream, comps);
@@ -163,7 +163,7 @@ function findAppearanceImage(form: any, depth = 0): PDFRawStream | null {
 }
 
 /** Widget tanda tangan di PDF: halaman, kotak (point kiri-atas), dan gambar tampilannya. */
-async function readSignatureWidgets(pdfBuffer: Buffer) {
+export async function readSignatureWidgets(pdfBuffer: Buffer) {
   const pdf = await PDFDocument.load(pdfBuffer, { updateMetadata: false });
   const pages = pdf.getPages();
   const pageIndex = new Map<string, number>();

@@ -696,6 +696,37 @@ model PublicAuditLog {
   createdAt  DateTime @default(now())
 }
 
+/// Pembubuhan e-Meterai Tilaka per surat (PRD-10-002 e-Meterai Lite). Dibubuhkan setelah semua
+/// pemparaf & approver setuju dan sebelum penandatangan pertama; PDF bermeterai menjadi dasar
+/// tanda tangan Tilaka. status: PROCESSED | SUCCESS | FAILED | SKIPPED
+model TilakaStampRequest {
+  id             String   @id @default(uuid())
+  requestId      String   @unique
+  documentId     String
+  versionNum     Int
+  status         String   @default("PROCESSED")
+  namaDoc        String
+  namaDocLabel   String?
+  tglDoc         String
+  location       String
+  reason         String
+  pageNumber     Int?
+  visLLX         Float?
+  visLLY         Float?
+  visURX         Float?
+  visURY         Float?
+  qrModel        String   @default("DSNMUI")
+  tilakaFilename String?
+  basePdfUrl     String?
+  stampedPdfUrl  String?
+  errorMessage   String?
+  createdBy      String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([documentId])
+}
+
 model TilakaSignRequest {
   id             String   @id @default(uuid())
   requestId      String   @unique

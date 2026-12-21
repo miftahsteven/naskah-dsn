@@ -2499,6 +2499,18 @@ router.put('/:id', authenticate, checkPermission('DOC_EDIT'), upload.any(), asyn
       });
     }
 
+    // e-Meterai: PDF bermeterai adalah dokumen resmi; isi surat tidak boleh diganti.
+    if (file) {
+      const { isContentLockedByEmeterai } = await import('../tilaka/emeterai.js');
+      if (await isContentLockedByEmeterai(existingDoc.id)) {
+        return res.status(409).json({
+          status: 'error',
+          code: 'EMETERAI_LOCKED',
+          message: 'Surat ini sudah (atau sedang) dibubuhi e-Meterai sehingga isinya tidak dapat diubah.',
+        });
+      }
+    }
+
     // Check if document number is being changed to an already existing one
     if (documentNumber && String(documentNumber).trim() && String(documentNumber).trim() !== existingDoc.documentNumber) {
       const duplicateDoc = await prisma.document.findUnique({
@@ -3299,7 +3311,11 @@ export async function signatureQrDataUrl(signatureDocumentId: string): Promise<s
 async function currentTilakaSignedPdfPath(documentId: string, authHeader?: string): Promise<string | null> {
   const { findCurrentTilakaSignedPdf } = await import('../tilaka/tilaka-pdf.helper.js');
   const signed = await findCurrentTilakaSignedPdf(documentId);
-  if (!signed?.signedPdfUrl) return null;
+  if (!signed?.signedPdfUrl) {
+    // Belum ada tanda tangan Tilaka: PDF bermeterai (bila ada) adalah dokumen resmi.
+    const { currentStampedPdfPath } = await import('../tilaka/emeterai.js');
+    return currentStampedPdfPath(documentId);
+  }
   const p = await ensureExistingFilePath(signed.signedPdfUrl, documentId, authHeader);
   return p && fs.existsSync(p) ? p : null;
 }
@@ -3307,7 +3323,9 @@ async function currentTilakaSignedPdfPath(documentId: string, authHeader?: strin
 /** injectSignaturesToHtml + QR Tilaka (model TILAKA) dari PDF bertanda tangan. */
 async function renderSignedHtml(documentId: string, rawHtml: string, signatures: any[], baseUrl: string): Promise<string> {
   const { injectSignaturesWithTilakaQr } = await import('../tilaka/tilaka-preview.js');
-  return injectSignaturesWithTilakaQr(documentId, rawHtml, signatures, baseUrl, injectSignaturesToHtml, signatureQrDataUrl);
+  const { applyEmeteraiPreview } = await import('../tilaka/emeterai.js');
+  const html = await injectSignaturesWithTilakaQr(documentId, rawHtml, signatures, baseUrl, injectSignaturesToHtml, signatureQrDataUrl);
+  return applyEmeteraiPreview(documentId, html);
 }
 
 export async function injectSignaturesToHtml(rawHtml: string, signatures: any[], baseUrl: string): Promise<string> {

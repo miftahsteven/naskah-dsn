@@ -29,6 +29,7 @@ import letterTemplateRouter from './modules/letter-template/letter-template.rout
 import publicRouter from './modules/public-portal/public.router.js';
 import tilakaRouter, { syncPendingTilakaSignRequests } from './modules/tilaka/tilaka.router.js';
 import { describeTilakaConfig } from './modules/tilaka/tilaka.service.js';
+import { startEmeteraiPoller } from './modules/tilaka/emeterai.js';
 
 
 const app = express();
@@ -282,6 +283,7 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
 
 // ── START SERVER ──────────────────────────────────────────────────────────────
 app.listen(PORT, () => {
+  startEmeteraiPoller();
   console.log(`🚀 Amanah API running on http://localhost:${PORT}`);
   console.log(`🔒 CORS allowed origins: ${allowedOrigins.join(', ')}`);
   console.log(`✅ Environment: ${process.env.NODE_ENV}`);

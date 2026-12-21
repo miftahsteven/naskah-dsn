@@ -27,6 +27,8 @@ export const TILAKA_QR_MODELS: readonly TilakaQrModel[] = ['DSNMUI', 'TILAKA'];
 export interface TilakaConfig {
   enabled: boolean;
   qrModel: TilakaQrModel;
+  /** Addon e-Meterai (Tilaka). Hanya berlaku bila tanda tangan Tilaka juga aktif. Default nonaktif. */
+  emeteraiEnabled: boolean;
   updatedAt: string;
   updatedBy?: string;
 }
@@ -44,6 +46,7 @@ export function getTilakaConfig(): TilakaConfig {
       return {
         enabled: parsed.enabled === true,
         qrModel: normalizeQrModel(parsed.qrModel),
+        emeteraiEnabled: parsed.emeteraiEnabled === true,
         updatedAt: parsed.updatedAt || new Date(0).toISOString(),
         ...(parsed.updatedBy ? { updatedBy: String(parsed.updatedBy) } : {}),
       };
@@ -51,18 +54,19 @@ export function getTilakaConfig(): TilakaConfig {
   } catch (err) {
     console.warn('[Tilaka Config] Gagal membaca tilaka-config.json, pakai default (nonaktif):', err);
   }
-  return { enabled: false, qrModel: 'DSNMUI', updatedAt: new Date(0).toISOString() };
+  return { enabled: false, qrModel: 'DSNMUI', emeteraiEnabled: false, updatedAt: new Date(0).toISOString() };
 }
 
 /** Simpan sebagian pengaturan (field yang tidak dikirim tetap). Ditulis atomik (tmp + rename). */
 export function saveTilakaConfig(
-  patch: { enabled?: boolean; qrModel?: TilakaQrModel },
+  patch: { enabled?: boolean; qrModel?: TilakaQrModel; emeteraiEnabled?: boolean },
   updatedBy?: string
 ): TilakaConfig {
   const current = getTilakaConfig();
   const next: TilakaConfig = {
     enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
     qrModel: patch.qrModel ? normalizeQrModel(patch.qrModel) : current.qrModel,
+    emeteraiEnabled: typeof patch.emeteraiEnabled === 'boolean' ? patch.emeteraiEnabled : current.emeteraiEnabled,
     updatedAt: new Date().toISOString(),
     ...(updatedBy ? { updatedBy } : {}),
   };
@@ -114,6 +118,24 @@ function resolveLocalUpload(fileUrl: string): string | null {
     path.resolve(process.cwd(), uploadDir, path.basename(fileUrl)),
   ];
   return candidates.find((c) => fs.existsSync(c) && fs.statSync(c).isFile()) || null;
+}
+
+/** Metadata surat HTML versi terbaru (<script id="template-metadata">), null bila tidak ada. */
+export async function readDocumentMetadata(documentId: string): Promise<Record<string, any> | null> {
+  const { prisma } = await import('../../lib/prisma.js');
+  const version = await prisma.documentVersion.findFirst({
+    where: { documentId },
+    orderBy: { versionNum: 'desc' },
+    select: { fileUrl: true },
+  });
+  const filePath = version?.fileUrl ? resolveLocalUpload(version.fileUrl) : null;
+  if (!filePath || !/\.html?$/i.test(filePath)) return null;
+  try {
+    const m = fs.readFileSync(filePath, 'utf8').match(METADATA_RE);
+    return m ? JSON.parse(m[1] || '{}') : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Apakah surat ini diatur memakai tanda tangan Tilaka (terlepas dari status addon global). */
