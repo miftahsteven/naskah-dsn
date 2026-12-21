@@ -452,6 +452,9 @@ function saveUpload(prefix: string, documentId: string, buf: Buffer): string {
 }
 
 const SAME_ID_RE = /same request_id/i;
+/** Tilaka Lite kadang menjawab ini sebelum request tercatat di sisinya; status dicek ulang, bukan langsung gagal. */
+const NOT_FOUND_RE = /request id tidak ditemukan|request.?id not found/i;
+const NOT_FOUND_GRACE_MS = Number(process.env.TILAKA_EMETERAI_NOTFOUND_GRACE_MS) || 90_000;
 const inFlight = new Set<string>();
 
 /** Pesan Tilaka → bahasa pengguna (detail asli tetap disimpan di errorMessage). */
@@ -461,6 +464,7 @@ export function describeStampError(message: string | null | undefined): string {
   if (SAME_ID_RE.test(m)) return 'Pembubuhan belum selesai di sisi penyelenggara. Silakan coba lagi (kuota tidak terpotong dua kali).';
   if (/contain certificate|certificate/i.test(m)) return 'PDF sudah memuat tanda tangan elektronik sehingga tidak dapat dibubuhi meterai.';
   if (/nama_doc/i.test(m)) return 'Jenis dokumen e-Meterai tidak valid.';
+  if (NOT_FOUND_RE.test(m)) return 'Permintaan pembubuhan tidak tercatat di penyelenggara e-Meterai. Silakan coba lagi; bila berulang, hubungi admin (layanan e-Meterai channel perlu dicek ke Tilaka).';
   if (/not registered/i.test(m)) return 'Channel belum terdaftar untuk layanan e-Meterai. Hubungi admin.';
   return m || 'Pembubuhan e-Meterai gagal.';
 }
@@ -584,7 +588,11 @@ async function recordStampResponse(requestId: string, res: any) {
     return prisma.tilakaStampRequest.findUnique({ where: { requestId } });
   }
   const message = String(res?.message || 'Pembubuhan e-Meterai ditolak penyelenggara');
-  console.warn(`[e-Meterai] Stamping ${requestId} ditolak: ${message}`);
+  console.warn(`[e-Meterai] Stamping ${requestId} ditolak: ${message}`, JSON.stringify(res));
+  if (NOT_FOUND_RE.test(message)) {
+    // Tetap PROCESSED: poller memastikan lewat endpoint status sebelum dinyatakan gagal.
+    return prisma.tilakaStampRequest.findUnique({ where: { requestId } });
+  }
   return prisma.tilakaStampRequest.update({ where: { requestId }, data: { status: 'FAILED', errorMessage: message } });
 }
 
@@ -603,6 +611,10 @@ export async function refreshStamp(requestId: string, force = false) {
   const res = await checkEmeteraiStampingStatus(requestId);
   const status = res?.data?.status;
   if (status === 'PROCESSED' || /process is running/i.test(res?.message || '')) return stamp;
+  if (NOT_FOUND_RE.test(res?.message || '') && now - stamp.createdAt.getTime() < NOT_FOUND_GRACE_MS) {
+    console.warn(`[e-Meterai] Status ${requestId} belum ditemukan Tilaka; dicek ulang.`);
+    return stamp;
+  }
 
   if (res?.success && status === 'SUCCESS' && res.data?.presigned_url) {
     const pdf = await downloadSignedPdfBuffer(res.data.presigned_url);
