@@ -577,6 +577,7 @@ export async function startStamping(params: {
     });
     console.log(`[e-Meterai] Stamping ${requestId} dokumen ${documentId} hal ${body.signature_page}`, vis);
     const res = await requestEmeteraiStamping(body);
+    console.log(`[e-Meterai] Respons stamping ${requestId}:`, JSON.stringify(res));
     return recordStampResponse(requestId, res);
   } finally {
     inFlight.delete(documentId);
@@ -628,6 +629,7 @@ export async function refreshStamp(requestId: string, force = false) {
   }
 
   const message = String(res?.message || `Status ${status || 'tidak dikenal'}`);
+  console.warn(`[e-Meterai] Status ${requestId} gagal — respons Tilaka:`, JSON.stringify(res));
   const failed = await prisma.tilakaStampRequest.update({
     where: { requestId },
     data: { status: 'FAILED', errorMessage: message },
