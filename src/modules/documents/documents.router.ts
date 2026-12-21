@@ -4429,7 +4429,14 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
               const t = new Date(ef.updatedAt || ef.createdAt || 0).getTime();
               return t > max ? t : max;
             }, 0);
-            const latestChangeTime = Math.max(docUpdatedTime, latestSigTime, latestEvidenceTime);
+            // Pembubuhan e-Meterai tidak mengubah dokumen/tanda tangan; tanpa ini cache lama (tanpa meterai) terus dipakai.
+            const lastStamp = await prisma.tilakaStampRequest.findFirst({
+              where: { documentId: document.id },
+              orderBy: { updatedAt: 'desc' },
+              select: { updatedAt: true },
+            });
+            const latestStampTime = lastStamp ? lastStamp.updatedAt.getTime() : 0;
+            const latestChangeTime = Math.max(docUpdatedTime, latestSigTime, latestEvidenceTime, latestStampTime);
             if (stat.mtimeMs >= latestChangeTime && stat.size > 1000) {
               useCached = true;
             }
