@@ -3173,7 +3173,7 @@ export const FULL_HTML_INVOICE = `<div style="font-family: Arial, sans-serif; fo
             <div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 4px;">{{jabatanPenandatanganInvoice}}</div>
             <div style="position: relative;">
             <!-- E_METERAI_SLOT: kotak e-Meterai (posisi diukur otomatis saat pembubuhan) -->
-            <div class="emeterai-slot" style="position: absolute; right: 100%; bottom: 0; margin-right: 6px; width: 76px; height: 76px; box-sizing: border-box; border: 1px dashed #94a3b8; border-radius: 2px; color: #94a3b8; font-family: Arial, sans-serif; font-size: 7pt; line-height: 1.2; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px;"><span>{{labelMaterai}}</span></div>
+            <div class="emeterai-slot" style="position: absolute; right: 100%; bottom: 0; margin-right: 2px; width: 76px; height: 76px; box-sizing: border-box; border: 1px dashed #94a3b8; border-radius: 2px; color: #94a3b8; font-family: Arial, sans-serif; font-size: 7pt; line-height: 1.2; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px;"><span>{{labelMaterai}}</span></div>
             <!-- QR_CODE_TTE_PLACEHOLDER -->
             <div style="height: 45px;"></div>
             <span style="font-size: 10.5pt; font-weight: bold; border-bottom: 1.5px solid #000; text-decoration: none; padding-bottom: 0px; line-height: 1.15; display: inline-block; white-space: nowrap;">

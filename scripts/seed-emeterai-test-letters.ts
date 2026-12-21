@@ -151,7 +151,7 @@ function injectSlot(html: string, kind: 'INVOICE' | 'KWITANSI'): { html: string;
         (_m, label: string, rest: string, close: string) =>
           `<div style="display: inline-block; text-align: center; min-width: 200px;">\n` +
           `<div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 4px;">Ketua,</div>\n<div style="position: relative;">\n` +
-          `<div class="emeterai-slot" style="position: absolute; right: 100%; bottom: 0; margin-right: 6px; ${KW_SLOT_STYLE}"><span>${label.trim() || 'e-Meterai'}</span></div>` +
+          `<div class="emeterai-slot" style="position: absolute; right: 100%; bottom: 0; margin-right: 2px; ${KW_SLOT_STYLE}"><span>${label.trim() || 'e-Meterai'}</span></div>` +
           `${rest}\n</div>${close}`
       ),
     };
