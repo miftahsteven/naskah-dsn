@@ -84,17 +84,33 @@ const FALLBACK_SIZE_PT = 60;
 const SLOT_IMG_FILL =
   'display: block !important; width: 100% !important; height: 100% !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important;';
 /**
- * Kotak meterai dikunci pada ukuran yang tertulis di template (sama dengan QR, 60px).
- * Aturan CSS lama untuk QR (div[style*="width: 60px"][style*="height: 60px"] { width: 52px !important })
- * ikut mengecilkan kotak, padahal gambar QR sendiri tetap 60px; inline !important menang.
+ * Gambar meterai dari Tilaka memuat margin putih bawaan: bagian bergambar hanya ±84% kotak
+ * (diukur dari PDF hasil stamping). Agar meterai tampak sama besar dengan QR, kotak yang
+ * dikirim ke Tilaka diperbesar sebesar margin itu; marginnya sendiri menjadi jarak ke QR.
+ */
+const METERAI_IMAGE_COVERAGE = Number(process.env.TILAKA_EMETERAI_IMAGE_COVERAGE) || 0.84;
+/** Jarak tampak tambahan antara meterai dan QR (px), di luar margin putih bawaan meterai. */
+const METERAI_QR_GAP_PX = 4;
+
+/**
+ * Kotak meterai dikunci pada ukuran template (sama dengan QR, 60px) dibagi cakupan gambar,
+ * dengan !important: aturan CSS lama untuk QR (div[style*="width: 60px"][style*="height: 60px"]
+ * { width: 52px !important }) ikut mengecilkan kotak, padahal gambar QR tetap 60px.
+ * Margin kiri negatif menyeimbangkan margin putih bawaan, sehingga pasangan meterai + QR yang
+ * terlihat tetap rata tengah terhadap jabatan dan nama.
  */
 function lockSlotSize(attrs: string): string {
   return attrs.replace(/style="([^"]*)"/, (_m, st: string) => {
-    const w = /(?:^|;)\s*width:\s*(\d+(?:\.\d+)?)px/.exec(st)?.[1];
-    const h = /(?:^|;)\s*height:\s*(\d+(?:\.\d+)?)px/.exec(st)?.[1];
-    const lock = (prop: string, v?: string) =>
+    const w = Number(/(?:^|;)\s*width:\s*(\d+(?:\.\d+)?)px/.exec(st)?.[1]) || 0;
+    const h = Number(/(?:^|;)\s*height:\s*(\d+(?:\.\d+)?)px/.exec(st)?.[1]) || 0;
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const W = w ? r2(w / METERAI_IMAGE_COVERAGE) : 0;
+    const H = h ? r2(h / METERAI_IMAGE_COVERAGE) : 0;
+    const inset = W ? r2((W - w) / 2) : 0;
+    const lock = (prop: string, v: number) =>
       v ? ` ${prop}: ${v}px !important; min-${prop}: ${v}px !important; max-${prop}: ${v}px !important;` : '';
-    return `style="${st.replace(/;?\s*$/, ';')} border: none; padding: 0; margin: 0 !important;${lock('width', w)}${lock('height', h)}"`;
+    const margin = ` margin: 0 ${METERAI_QR_GAP_PX}px 0 ${inset ? -inset : 0}px !important;`;
+    return `style="${st.replace(/;?\s*$/, ';')} border: none; padding: 0;${margin}${lock('width', W)}${lock('height', H)}"`;
   });
 }
 
