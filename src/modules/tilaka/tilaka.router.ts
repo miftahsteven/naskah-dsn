@@ -210,10 +210,20 @@ async function finalizeTilakaSignedDocument(signReqId: string, presignedUrl?: st
         }).catch(() => {}),
       ]).catch(() => {});
     } else {
-      const nextStep = await prisma.documentWorkflowStep.findFirst({
-        where: { workflowInstanceId: step.workflowInstanceId, status: 'PENDING' },
-        orderBy: { stepNumber: 'asc' },
-      });
+      // Penandatangan berurutan: buka penandatangan berikutnya (WAITING → PENDING) + notifikasi,
+      // sama seperti jalur "Setujui" di workflow. Tanpa ini alur berhenti setelah tanda tangan Tilaka pertama.
+      const opened = isPenandatangan
+        ? await activateFirstWaitingSigner(signReq.documentId, 'NEXT_SIGNER').catch((err) => {
+            console.warn('[Tilaka] Gagal membuka penandatangan berikutnya:', err?.message || err);
+            return false;
+          })
+        : false;
+      const nextStep = opened
+        ? null
+        : await prisma.documentWorkflowStep.findFirst({
+            where: { workflowInstanceId: step.workflowInstanceId, status: 'PENDING' },
+            orderBy: { stepNumber: 'asc' },
+          });
       if (nextStep && nextStep.userId) {
         triggerQueueUpdate(nextStep.userId).catch(() => {});
         const docTitle = step.workflowInstance.document.title;
@@ -1152,9 +1162,12 @@ async function emeteraiStateResponse(documentId: string) {
       console.warn(`[e-Meterai] Cek status ${state.stamp?.requestId} gagal:`, err?.message || err)
     );
     state = await getEmeteraiState(documentId);
-  } else if (state.templateCode && ['NOT_REQUIRED', 'SKIPPED', 'SUCCESS'].includes(state.phase)) {
-    // Surat yang sempat tertahan (mis. addon dimatikan) dilanjutkan ke penandatangan.
-    if (!(await isSignerGateClosed(documentId))) await activateFirstWaitingSigner(documentId, 'RELEASE');
+  } else if (state.templateCode && ['NOT_REQUIRED', 'SKIPPED', 'SUCCESS', 'SIGNING_STARTED'].includes(state.phase)) {
+    // Surat yang sempat tertahan (mis. addon dimatikan, atau penandatangan berikutnya tidak terbuka
+    // setelah tanda tangan Tilaka) dilanjutkan ke penandatangan.
+    if (!(await isSignerGateClosed(documentId))) {
+      await activateFirstWaitingSigner(documentId, state.phase === 'SIGNING_STARTED' ? 'NEXT_SIGNER' : 'RELEASE');
+    }
   }
   return {
     ...state,

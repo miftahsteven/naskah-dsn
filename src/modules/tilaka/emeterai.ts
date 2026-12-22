@@ -256,7 +256,10 @@ export async function notifyReadyForEmeterai(documentId: string) {
  * Aktifkan penandatangan pertama yang masih WAITING bila alur tidak punya langkah aktif dan
  * semua pemparaf/approver sudah setuju. Aman dipanggil berulang.
  */
-export async function activateFirstWaitingSigner(documentId: string, reason: 'EMETERAI' | 'RELEASE'): Promise<boolean> {
+export async function activateFirstWaitingSigner(
+  documentId: string,
+  reason: 'EMETERAI' | 'RELEASE' | 'NEXT_SIGNER'
+): Promise<boolean> {
   const wf = await activeWorkflow(documentId);
   if (!wf || wf.status !== 'ACTIVE') return false;
   if (wf.steps.some((s) => s.status === 'PENDING' || s.status === 'REVISION')) return false;
@@ -276,7 +279,9 @@ export async function activateFirstWaitingSigner(documentId: string, reason: 'EM
       'Giliran Anda Menandatangani Dokumen',
       reason === 'EMETERAI'
         ? `Dokumen "${doc?.title || ''}" telah dibubuhi e-Meterai dan siap untuk Anda tandatangani.`
-        : `Dokumen "${doc?.title || ''}" siap untuk Anda tandatangani.`,
+        : reason === 'NEXT_SIGNER'
+          ? `Dokumen "${doc?.title || ''}" telah ditandatangani pejabat sebelumnya, sekarang giliran Anda.`
+          : `Dokumen "${doc?.title || ''}" siap untuk Anda tandatangani.`,
       'WORKFLOW_PENDING'
     );
   }

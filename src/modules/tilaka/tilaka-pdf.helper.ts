@@ -467,6 +467,19 @@ export async function resolveDocumentQrModel(documentId: string, configured: Til
 }
 
 /**
+ * Boleh menyajikan PDF kriptografis (bertanda tangan Tilaka / bermeterai) sebagai "PDF resmi"?
+ * Model DSNMUI memuat QR DSN-MUI SEMUA penandatangan sejak PDF pertama (isi PDF terkunci setelah
+ * ditandatangani), sehingga selama alur belum selesai QR penandatangan berikutnya tampak seolah
+ * sudah menandatangani. Untuk model itu PDF kriptografis baru disajikan setelah surat selesai;
+ * sebelumnya surat dirender ulang (hanya QR yang sudah menandatangani + gambar meterai).
+ */
+export async function canServeCryptoPdf(documentId: string): Promise<boolean> {
+  const doc = await prisma.document.findUnique({ where: { id: documentId }, select: { status: true } });
+  if (doc?.status === 'SIGNED') return true;
+  return (await resolveDocumentQrModel(documentId, 'DSNMUI')) === 'TILAKA';
+}
+
+/**
  * Prepare PDF buffer + Amanah QR Code (Base64) + placement coordinates for Tilaka Lite /requestsign.
  */
 export async function prepareDocumentForTilakaSigning(

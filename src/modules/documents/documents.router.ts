@@ -3309,7 +3309,8 @@ export async function signatureQrDataUrl(signatureDocumentId: string): Promise<s
 
 /** Path PDF bertanda tangan Tilaka untuk versi surat saat ini (null bila tidak ada). */
 async function currentTilakaSignedPdfPath(documentId: string, authHeader?: string): Promise<string | null> {
-  const { findCurrentTilakaSignedPdf } = await import('../tilaka/tilaka-pdf.helper.js');
+  const { findCurrentTilakaSignedPdf, canServeCryptoPdf } = await import('../tilaka/tilaka-pdf.helper.js');
+  if (!(await canServeCryptoPdf(documentId))) return null;
   const signed = await findCurrentTilakaSignedPdf(documentId);
   if (!signed?.signedPdfUrl) {
     // Belum ada tanda tangan Tilaka: PDF bermeterai (bila ada) adalah dokumen resmi.
@@ -4331,7 +4332,8 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
 
     // Serve Tilaka cryptographically-signed PDF when available (for PDF download/view).
     // Diambil dari TilakaSignRequest (bukan certificateUrl, yang dipakai sertifikat DPS).
-    const tilakaSigned = isPreviewHtml
+    const { canServeCryptoPdf } = await import('../tilaka/tilaka-pdf.helper.js');
+    const tilakaSigned = isPreviewHtml || !(await canServeCryptoPdf(document.id))
       ? null
       : await prisma.tilakaSignRequest.findFirst({
           // Hanya PDF Tilaka untuk versi surat saat ini; setelah surat direvisi, PDF lama tidak dipakai.

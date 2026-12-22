@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Response } from 'express';
 import { prisma } from '../../lib/prisma.js';
+import { isSequentialTurn } from '../../lib/workflow-turn.js';
 import { authenticate } from '../../middleware/auth.js';
 import type { AuthRequest } from '../../middleware/auth.js';
 
@@ -45,7 +46,8 @@ router.get('/stats', authenticate, async (req: AuthRequest, res: Response) => {
                 select: {
                   approvalFlowType: true
                 }
-              }
+              },
+              steps: { select: { stepNumber: true, status: true } }
             }
           }
         }
@@ -60,7 +62,7 @@ router.get('/stats', authenticate, async (req: AuthRequest, res: Response) => {
       const doc = wi.document;
       if (!doc) return false;
       if (doc.approvalFlowType === 'SEQUENTIAL') {
-        return step.stepNumber === wi.currentStep;
+        return step.stepNumber === wi.currentStep || isSequentialTurn(step.stepNumber, wi.steps || []);
       }
       return true;
     }).length;

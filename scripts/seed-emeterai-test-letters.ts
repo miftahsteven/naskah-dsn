@@ -144,19 +144,21 @@ async function readSource(documentNumber: string) {
 function injectSlot(html: string, kind: 'INVOICE' | 'KWITANSI'): { html: string; ok: boolean } {
   if (html.includes('class="emeterai-slot"')) return { html, ok: true };
   if (kind === 'INVOICE') {
-    // Sama dengan template terbaru: jabatan "Ketua," di atas QR halaman 2, kotak meterai sejajar bawah nama.
+    // Sama dengan template terbaru: jabatan "Ketua," di atas, QR di tengah (wadah 60px), kotak meterai
+    // menempel di kiri QR dan sejajar bawahnya (tidak menyentuh nama).
     const re =
-      /<div style="display: inline-block; text-align: center; min-width: 200px;">\s*<div style="border: 1px solid #ef4444;[^"]*">\s*([\s\S]*?)\s*<\/div>([\s\S]*?<\/span>)(\s*<\/div>)/;
+      /<div style="display: inline-block; text-align: center; min-width: 200px;">\s*<div style="border: 1px solid #ef4444;[^"]*">\s*([\s\S]*?)\s*<\/div>\s*(<!-- QR_CODE_TTE_PLACEHOLDER -->\s*<div style="height: \d+px;"><\/div>)([\s\S]*?<\/span>)(\s*<\/div>)/;
     if (!re.test(html)) return { html, ok: false };
     return {
       ok: true,
       html: html.replace(
         re,
-        (_m, label: string, rest: string, close: string) =>
+        (_m, label: string, qr: string, name: string, close: string) =>
           `<div style="display: inline-block; text-align: center; min-width: 200px;">\n` +
-          `<div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 4px;">Ketua,</div>\n<div style="position: relative;">\n` +
-          `<div class="emeterai-slot" style="position: absolute; right: 100%; bottom: 0; margin-right: 2px; ${KW_SLOT_STYLE}"><span>${label.trim() || 'e-Meterai'}</span></div>` +
-          `${rest}\n</div>${close}`
+          `<div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 4px;">Ketua,</div>\n` +
+          `<div style="position: relative; width: 60px; min-height: 68px; margin: 0 auto;">\n` +
+          `<div class="emeterai-slot" style="position: absolute; right: 100%; bottom: 8px; margin-right: 0; ${KW_SLOT_STYLE}"><span>${label.trim() || 'e-Meterai'}</span></div>` +
+          `${qr}\n</div>${name}${close}`
       ),
     };
   }

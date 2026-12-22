@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { resolveSigningMode } from '../tilaka/tilaka-config.js';
 import type { Response } from 'express';
+import { isSequentialTurn } from '../../lib/workflow-turn.js';
 import { prisma } from '../../lib/prisma.js';
 import { authenticate } from '../../middleware/auth.js';
 import type { AuthRequest } from '../../middleware/auth.js';
@@ -234,7 +235,9 @@ router.get('/queue', authenticate, async (req: AuthRequest, res: Response) => {
       if (!doc) return false;
 
       if (doc.approvalFlowType === 'SEQUENTIAL') {
-        return step.stepNumber === wi.currentStep;
+        // currentStep tidak dinaikkan saat langkah disetujui; status PENDING adalah penanda giliran.
+        // Tetap disembunyikan bila masih ada langkah sebelumnya yang belum dibuka (WAITING).
+        return step.stepNumber === wi.currentStep || isSequentialTurn(step.stepNumber, wi.steps || []);
       }
       return true;
     });
