@@ -732,6 +732,11 @@ async function stampImage(stamp: { stampedPdfUrl: string | null; pageNumber: num
  * bila surat menunggu meterai, disembunyikan bila surat tidak memakai e-Meterai (kecuali label
  * meterai fisik bawaan Invoice).
  */
+/** Hapus kotak e-Meterai (surat tanpa pembubuhan). */
+export function removeEmeteraiSlots(html: string): string {
+  return html.replace(SLOT_RE, '');
+}
+
 export async function applyEmeteraiPreview(documentId: string, html: string): Promise<string> {
   if (!html.includes('emeterai-slot')) return html;
   try {
@@ -747,9 +752,14 @@ export async function applyEmeteraiPreview(documentId: string, html: string): Pr
         return `<div class="emeterai-slot"${a}>${inner}</div>`;
       });
     }
+    // Tanpa pembubuhan (tidak wajib, atau dilewati admin): kotak dihapus, hanya QR yang rata tengah.
     const { required } = await emeteraiRequirement(documentId);
-    if (required) return html;
-    return html.replace(SLOT_RE, (full) => (/>\s*<span>\s*e-Meterai\s*<\/span>/.test(full) ? '' : full));
+    const version = required ? await latestVersion(documentId) : null;
+    const skipped = version
+      ? (await prisma.tilakaStampRequest.count({ where: { documentId, versionNum: version.versionNum, status: 'SKIPPED' } })) > 0
+      : false;
+    if (required && !skipped) return html;
+    return removeEmeteraiSlots(html);
   } catch (err) {
     console.warn('[e-Meterai] Lewati pratinjau meterai:', err);
     return html;

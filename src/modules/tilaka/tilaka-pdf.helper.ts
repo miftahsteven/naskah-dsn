@@ -571,7 +571,12 @@ export async function prepareDocumentForTilakaSigning(
   }
 
   // Case B: surat HTML
-  const rawHtml = fs.readFileSync(filePath, 'utf8');
+  // Tanpa e-Meterai berhasil: kotak meterai dihapus agar QR rata tengah (sama dengan pratinjau surat).
+  // Dengan e-Meterai: kotak dipertahankan agar tata letak sama dengan PDF bermeterai.
+  let rawHtml = fs.readFileSync(filePath, 'utf8');
+  if (rawHtml.includes('emeterai-slot') && !(await findSuccessfulStamp(documentId))) {
+    rawHtml = rawHtml.replace(/<div class="emeterai-slot"[^>]*>[\s\S]*?<\/div>/g, '');
+  }
   const currentUser = await prisma.user.findUnique({
     where: { id: userId },
     select: { id: true, fullName: true, jobTitle: true },

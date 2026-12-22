@@ -59,8 +59,7 @@ const METADATA_RE = /(<script id="template-metadata" type="application\/json">\s
 
 // Sama dengan default-templates.ts (kotak e-Meterai).
 const SLOT_STYLE =
-  'width: 84px; height: 84px; box-sizing: border-box; border: 1px dashed #94a3b8; border-radius: 2px; color: #94a3b8; font-family: Arial, sans-serif; font-size: 7pt; line-height: 1.2; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px;';
-const KW_SLOT_STYLE = SLOT_STYLE.replace('width: 84px; height: 84px;', 'width: 76px; height: 76px;');
+  'flex: none; width: 72px; height: 72px; box-sizing: border-box; border: 1px dashed #94a3b8; border-radius: 2px; color: #94a3b8; font-family: Arial, sans-serif; font-size: 7pt; line-height: 1.2; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px;';
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const log = (...a: any[]) => console.log('[uji-meterai]', ...a);
@@ -141,37 +140,35 @@ async function readSource(documentNumber: string) {
 }
 
 /** Sisipkan kotak e-Meterai versi template terbaru (surat sumber dibuat sebelum kotak ditambahkan). */
+// Sama dengan template: e-Meterai + QR berdampingan dalam satu baris, rata tengah terhadap jabatan & nama.
+const ROW_OPEN = '<div style="display: flex; align-items: center; justify-content: center; gap: 2px; margin: 1px 0;">';
+const QR_OPEN = '<div style="flex: none; width: 60px; min-height: 72px; display: flex; align-items: center;">';
+const slotDiv = (label: string) => `<div class="emeterai-slot" style="${SLOT_STYLE}"><span>${label}</span></div>`;
+
 function injectSlot(html: string, kind: 'INVOICE' | 'KWITANSI'): { html: string; ok: boolean } {
   if (html.includes('class="emeterai-slot"')) return { html, ok: true };
   if (kind === 'INVOICE') {
-    // Sama dengan template terbaru: jabatan "Ketua," di atas, QR di tengah (wadah 60px), kotak meterai
-    // menempel di kiri QR dan sejajar bawahnya (tidak menyentuh nama).
+    // Jabatan "Ketua," di atas; kotak meterai lama (label merah) diganti baris meterai + QR.
     const re =
-      /<div style="display: inline-block; text-align: center; min-width: 200px;">\s*<div style="border: 1px solid #ef4444;[^"]*">\s*([\s\S]*?)\s*<\/div>\s*(<!-- QR_CODE_TTE_PLACEHOLDER -->\s*<div style="height: \d+px;"><\/div>)([\s\S]*?<\/span>)(\s*<\/div>)/;
+      /<div style="display: inline-block; text-align: center; min-width: 200px;">\s*<div style="border: 1px solid #ef4444;[^"]*">\s*([\s\S]*?)\s*<\/div>\s*(<!-- QR_CODE_TTE_PLACEHOLDER -->\s*<div style="height: \d+px;"><\/div>)/;
     if (!re.test(html)) return { html, ok: false };
     return {
       ok: true,
       html: html.replace(
         re,
-        (_m, label: string, qr: string, name: string, close: string) =>
+        (_m, label: string, qr: string) =>
           `<div style="display: inline-block; text-align: center; min-width: 200px;">\n` +
           `<div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 4px;">Ketua,</div>\n` +
-          `<div style="position: relative; width: 60px; min-height: 68px; margin: 0 auto;">\n` +
-          `<div class="emeterai-slot" style="position: absolute; right: 100%; bottom: 8px; margin-right: 0; ${KW_SLOT_STYLE}"><span>${label.trim() || 'e-Meterai'}</span></div>` +
-          `${qr}\n</div>${name}${close}`
+          `${ROW_OPEN}${slotDiv(label.trim() || 'e-Meterai')}${QR_OPEN}${qr}</div></div>`
       ),
     };
   }
-  const re = /<div style="min-height: 52px; display: flex; align-items: center; justify-content: center; margin: 1px 0;">(\s*<!-- QR_CODE_TTE_PLACEHOLDER -->)/;
+  const re =
+    /<div style="min-height: 52px; display: flex; align-items: center; justify-content: center; margin: 1px 0;">\s*(<!-- QR_CODE_TTE_PLACEHOLDER -->\s*<div style="height: \d+px;"><\/div>)\s*<\/div>/;
   if (!re.test(html)) return { html, ok: false };
   return {
     ok: true,
-    html: html.replace(
-      re,
-      (_m, ph: string) =>
-        `<div style="min-height: 52px; display: flex; align-items: center; justify-content: center; margin: 1px 0; position: relative;">\n` +
-        `<div class="emeterai-slot" style="position: absolute; right: calc(50% + 70px); bottom: 0; ${KW_SLOT_STYLE}"><span>e-Meterai</span></div>${ph}`
-    ),
+    html: html.replace(re, (_m, qr: string) => `${ROW_OPEN}${slotDiv('e-Meterai')}${QR_OPEN}${qr}</div></div>`),
   };
 }
 

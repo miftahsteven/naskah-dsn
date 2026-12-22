@@ -3348,6 +3348,11 @@ export async function injectSignaturesToHtml(rawHtml: string, signatures: any[],
     }
   }
 
+  // Kotak e-Meterai hanya untuk surat tanda tangan Tilaka; surat standar hanya menampilkan QR (rata tengah).
+  if (metaData?.useTilakaSign !== true && rawHtml.includes('emeterai-slot')) {
+    rawHtml = rawHtml.replace(/<div class="emeterai-slot"[^>]*>[\s\S]*?<\/div>/g, '');
+  }
+
   const isUniversal = Boolean(
     metaData?.selectedTemplate === 'SK-UNIVERSAL' ||
     metaData?.selectedTemplate === 'universal' ||
