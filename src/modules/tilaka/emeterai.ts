@@ -78,6 +78,26 @@ function documentAmount(templateCode: string, meta: Record<string, any> | null):
 export const METERAI_MARKER_PX = 331;
 /** Ukuran meterai bila surat tidak punya kotak penanda (surat lama), ≈ kotak 84 px CSS. */
 const FALLBACK_SIZE_PT = 60;
+// Gambar di dalam kotak meterai harus persis seukuran kotak. Tanpa !important, aturan CSS
+// unduhan lama (td img { max-width: 75px; width: auto !important }) membuat gambar melebar
+// keluar kotak, sehingga posisi meterai yang dikirim ke Tilaka menimpa QR di sebelahnya.
+const SLOT_IMG_FILL =
+  'display: block !important; width: 100% !important; height: 100% !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important;';
+/**
+ * Kotak meterai dikunci pada ukuran yang tertulis di template (sama dengan QR, 60px).
+ * Aturan CSS lama untuk QR (div[style*="width: 60px"][style*="height: 60px"] { width: 52px !important })
+ * ikut mengecilkan kotak, padahal gambar QR sendiri tetap 60px; inline !important menang.
+ */
+function lockSlotSize(attrs: string): string {
+  return attrs.replace(/style="([^"]*)"/, (_m, st: string) => {
+    const w = /(?:^|;)\s*width:\s*(\d+(?:\.\d+)?)px/.exec(st)?.[1];
+    const h = /(?:^|;)\s*height:\s*(\d+(?:\.\d+)?)px/.exec(st)?.[1];
+    const lock = (prop: string, v?: string) =>
+      v ? ` ${prop}: ${v}px !important; min-${prop}: ${v}px !important; max-${prop}: ${v}px !important;` : '';
+    return `style="${st.replace(/;?\s*$/, ';')} border: none; padding: 0; margin: 0 !important;${lock('width', w)}${lock('height', h)}"`;
+  });
+}
+
 const SLOT_RE = /<div class="emeterai-slot"([^>]*)>[\s\S]*?<\/div>/g;
 
 export type EmeteraiPhase =
@@ -322,8 +342,8 @@ export function markSlot(html: string): { html: string; count: number } {
   const out = html.replace(SLOT_RE, (_full, attrs: string) => {
     count++;
     // box-sizing: border-box + ukuran tetap → ukuran luar sama dengan kotak bergaris di tampilan biasa.
-    const a = attrs.replace(/style="([^"]*)"/, (_m, st: string) => `style="${st.replace(/;?\s*$/, ';')} border: none; padding: 0;"`);
-    return `<div class="emeterai-slot"${a}><img src="${marker}" alt="e-Meterai Area" style="display: block; width: 100%; height: 100%;" /></div>`;
+    const a = lockSlotSize(attrs);
+    return `<div class="emeterai-slot"${a}><img src="${marker}" alt="e-Meterai Area" style="${SLOT_IMG_FILL}" /></div>`;
   });
   return { html: out, count };
 }
@@ -745,9 +765,9 @@ export async function applyEmeteraiPreview(documentId: string, html: string): Pr
     if (stamp) {
       const img = await stampImage(stamp);
       return html.replace(SLOT_RE, (_full, attrs: string) => {
-        const a = attrs.replace(/style="([^"]*)"/, (_m, st: string) => `style="${st.replace(/;?\s*$/, ';')} border: none; padding: 0;"`);
+        const a = lockSlotSize(attrs);
         const inner = img
-          ? `<img src="${img}" alt="e-Meterai" style="display: block; width: 100%; height: 100%; object-fit: contain;" />`
+          ? `<img src="${img}" alt="e-Meterai" style="${SLOT_IMG_FILL} object-fit: contain !important;" />`
           : `<div style="width: 100%; height: 100%; box-sizing: border-box; border: 1.5px solid #059669; color: #047857; font-family: Arial, sans-serif; font-size: 7pt; font-weight: bold; display: flex; align-items: center; justify-content: center; text-align: center;">e-METERAI<br/>TERBUBUH</div>`;
         return `<div class="emeterai-slot"${a}>${inner}</div>`;
       });
