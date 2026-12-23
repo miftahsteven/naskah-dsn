@@ -2878,6 +2878,25 @@ export async function launchPuppeteerBrowser() {
 }
 
 // ── UNIFIED HTML TO PDF CONVERTER (WITH DYNAMIC SINGLE/MULTI-PAGE FIT) ──
+/**
+ * Cache PDF surat. Versi v3: cache v2 bisa basi karena race. Render PDF bisa lama (puluhan
+ * detik saat server sibuk); bila tanda tangan baru masuk SELAMA render, cache yang ditulis
+ * sesudahnya punya mtime lebih baru dari tanda tangan itu sehingga dianggap valid, padahal
+ * isinya tanpa QR penandatangan terakhir. Ganti nama memaksa semua cache v2 dibuat ulang.
+ */
+const PDF_CACHE_SUFFIX = '_cached_v3.pdf';
+function pdfCachePath(filePath: string): string {
+  return path.join(path.dirname(filePath), `${path.basename(filePath, path.extname(filePath))}${PDF_CACHE_SUFFIX}`);
+}
+/**
+ * Tulis cache dengan mtime = saat data surat dibaca (bukan saat render selesai), sehingga
+ * perubahan apa pun sesudah data dibaca (tanda tangan, meterai, revisi) membuat cache usang.
+ */
+async function writePdfCache(cachePath: string, pdf: Uint8Array | Buffer, dataLoadedAt: Date): Promise<void> {
+  await fs.promises.writeFile(cachePath, Buffer.from(pdf));
+  await fs.promises.utimes(cachePath, dataLoadedAt, dataLoadedAt);
+}
+
 export async function convertHtmlToPdfBuffer(
   htmlContent: string,
   evidenceFiles: any[] = []
@@ -3020,6 +3039,10 @@ export async function invalidateDocumentPdfCache(documentId: string): Promise<vo
           const dir = path.dirname(p);
           const base = path.basename(p, path.extname(p));
           const v2 = path.join(dir, `${base}_cached_v2.pdf`);
+          const v3 = path.join(dir, `${base}${PDF_CACHE_SUFFIX}`);
+          if (fs.existsSync(v3)) {
+            try { await fs.promises.unlink(v3); } catch (_) {}
+          }
           const v1 = path.join(dir, `${base}_cached.pdf`);
           if (fs.existsSync(v2)) {
             try { await fs.promises.unlink(v2); } catch (_) {}
@@ -4299,6 +4322,8 @@ router.get('/:id/render', authenticate, async (req: AuthRequest, res: Response) 
 router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
+    // Waktu data surat dibaca; cache PDF diberi waktu ini (lihat writePdfCache).
+    const dataLoadedAt = new Date();
 
     const document = await prisma.document.findUnique({
       where: { id: String(id) },
@@ -4415,7 +4440,7 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
           return res.end(htmlContent);
         }
 
-        const cachePdfPath = path.join(path.dirname(filePath), `${path.basename(filePath, path.extname(filePath))}_cached_v2.pdf`);
+        const cachePdfPath = pdfCachePath(filePath);
         const cleanDocNum = (document.documentNumber || document.title || version.fileName || 'surat_keluar')
           .replace(/[\/\\?%*:|"<>]/g, '_')
           .replace(/\.(html?|htm)$/i, '');
@@ -4464,7 +4489,7 @@ router.get('/:id/download', authenticate, checkPermission('DOC_VIEW'), async (re
         const pdfBuffer = await convertHtmlToPdfBuffer(htmlContent, document.evidenceFiles || []);
 
         try {
-          await fs.promises.writeFile(cachePdfPath, Buffer.from(pdfBuffer));
+          await writePdfCache(cachePdfPath, pdfBuffer, dataLoadedAt);
         } catch (cacheErr) {
           console.warn('[PDF Cache] Could not write cache file:', cacheErr);
         }
@@ -5042,6 +5067,7 @@ export async function getDocumentPdfBuffer(
   documentId: string,
   req?: Request | AuthRequest
 ): Promise<{ buffer: Buffer; fileName: string; title: string; documentNumber: string }> {
+  const dataLoadedAt = new Date();
   const document = await prisma.document.findUnique({
     where: { id: String(documentId) },
     include: {
@@ -5126,7 +5152,7 @@ export async function getDocumentPdfBuffer(
 
     const htmlContent = await renderSignedHtml(document.id, rawHtml, allSignatures, baseUrl);
 
-    const cachePdfPath = path.join(path.dirname(filePath), `${path.basename(filePath, path.extname(filePath))}_cached_v2.pdf`);
+    const cachePdfPath = pdfCachePath(filePath);
     let useCached = false;
     if (fs.existsSync(cachePdfPath)) {
       try {
@@ -5162,7 +5188,7 @@ export async function getDocumentPdfBuffer(
     const pdfBuffer = await convertHtmlToPdfBuffer(htmlContent, document.evidenceFiles || []);
 
     try {
-      await fs.promises.writeFile(cachePdfPath, Buffer.from(pdfBuffer));
+      await writePdfCache(cachePdfPath, pdfBuffer, dataLoadedAt);
     } catch (cacheErr) {
       console.warn('[PDF Cache] Could not write cache file (getDocumentPdfBuffer):', cacheErr);
     }
